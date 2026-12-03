@@ -4,35 +4,28 @@ import {
   AlertOctagon,
   ArrowLeft,
   BadgeCheck,
-  Clock,
   Download,
   FileWarning,
   HelpCircle,
+  ListChecks,
   PlayCircle,
   RotateCcw,
   ScanSearch,
   ShieldAlert,
   ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
   TrendingUp,
 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { isAiFile, parseDocumentFile } from "@/lib/parse-file";
-import { DISCREPANCY_LABELS, reconcile } from "@/lib/reconcile";
+import { reconcile } from "@/lib/reconcile";
 import { DEFAULT_SCENARIO, getScenario, SCENARIOS, type ScenarioId } from "@/lib/scenarios";
-import type { DiscrepancyType, DocumentData, DocumentKind, Tolerance, ToleranceMode } from "@/lib/types";
+import type { DocumentData, DocumentKind } from "@/lib/types";
 import { Dropzone, type DropState } from "./Dropzone";
 import { HowItWorks } from "./HowItWorks";
 import { LineTable } from "./LineTable";
 import { SampleFiles } from "./SampleFiles";
 import { AccountingExport, DisputeEmail } from "./Outputs";
 import { cx, formatUsd } from "./ui";
-
-const TOLERANCE_RANGE: Record<ToleranceMode, { max: number; step: number }> = {
-  amount: { max: 25, step: 0.5 },
-  percent: { max: 10, step: 0.5 },
-};
 
 const initial = getScenario(DEFAULT_SCENARIO);
 
@@ -41,12 +34,10 @@ export function PoLensApp() {
   const [po, setPo] = useState<DocumentData | null>(initial.po);
   const [invoice, setInvoice] = useState<DocumentData | null>(initial.invoice);
   const [drop, setDrop] = useState<Record<DocumentKind, DropState>>({ PO: { busy: false, ai: false }, INVOICE: { busy: false, ai: false } });
-  const [tolerance, setTolerance] = useState<Tolerance>({ mode: "amount", value: 0 });
-  const [aiSeconds, setAiSeconds] = useState<number | null>(null);
   const [howOpen, setHowOpen] = useState(false);
   const closeHow = useCallback(() => setHowOpen(false), []);
 
-  const result = useMemo(() => (po && invoice ? reconcile(po, invoice, tolerance) : null), [po, invoice, tolerance]);
+  const result = useMemo(() => (po && invoice ? reconcile(po, invoice) : null), [po, invoice]);
   const busy = drop.PO.busy || drop.INVOICE.busy;
 
   const loadScenario = (id: ScenarioId) => {
@@ -55,7 +46,6 @@ export function PoLensApp() {
     setScenarioId(id);
     setPo(s.po);
     setInvoice(s.invoice);
-    setAiSeconds(null);
     setDrop({ PO: { busy: false, ai: false }, INVOICE: { busy: false, ai: false } });
   };
 
@@ -68,7 +58,6 @@ export function PoLensApp() {
       if (kind === "PO") setPo(doc);
       else setInvoice(doc);
       setScenarioId(null);
-      if (ai) setAiSeconds((Date.now() - startedAt) / 1000);
       setDrop((d) => ({ ...d, [kind]: { busy: false, ai: false } }));
     } catch (err) {
       setDrop((d) => ({ ...d, [kind]: { busy: false, ai: false, error: err instanceof Error ? err.message : String(err) } }));
@@ -80,13 +69,8 @@ export function PoLensApp() {
     setScenarioId(null);
     setPo(null);
     setInvoice(null);
-    setAiSeconds(null);
-    setTolerance({ mode: "amount", value: 0 });
     setDrop({ PO: { busy: false, ai: false }, INVOICE: { busy: false, ai: false } });
   };
-
-  const range = TOLERANCE_RANGE[tolerance.mode];
-  const toleranceLabel = tolerance.mode === "amount" ? `$${tolerance.value.toFixed(2)}` : `${tolerance.value.toFixed(1)}%`;
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -179,7 +163,7 @@ export function PoLensApp() {
           </div>
         </section>
 
-        {/* Uploads + tolerance */}
+        {/* Uploads */}
         <section aria-labelledby="docs-title" className="card">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -199,53 +183,11 @@ export function PoLensApp() {
             <Dropzone kind="INVOICE" doc={invoice} state={drop.INVOICE} onFile={(f) => handleFile("INVOICE", f)} />
           </div>
 
-          <div className="mt-5 flex flex-col gap-4 rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200 lg:flex-row lg:items-center">
-            <div className="flex items-center gap-2.5 lg:w-64">
-              <SlidersHorizontal className="size-4 text-indigo-600" aria-hidden />
-              <div>
-                <label htmlFor="tolerance" className="block text-sm font-semibold text-slate-900">
-                  Tolerance threshold
-                </label>
-                <p className="text-xs text-slate-500">Per discrepancy, before payment is held</p>
-              </div>
-            </div>
-            <div className="inline-flex self-start rounded-lg bg-white p-0.5 text-xs font-medium ring-1 ring-slate-200 lg:self-auto" role="group" aria-label="Tolerance type">
-              {(["amount", "percent"] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  aria-pressed={tolerance.mode === m}
-                  onClick={() => setTolerance({ mode: m, value: Math.min(tolerance.value, TOLERANCE_RANGE[m].max) })}
-                  className={cx("rounded-md px-3 py-1.5", tolerance.mode === m ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-slate-900")}
-                >
-                  {m === "amount" ? "$ Amount" : "% of PO"}
-                </button>
-              ))}
-            </div>
-            <div className="flex flex-1 items-center gap-3">
-              <span className="text-xs text-slate-400 num">{tolerance.mode === "amount" ? "$0" : "0%"}</span>
-              <input
-                id="tolerance"
-                type="range"
-                min={0}
-                max={range.max}
-                step={range.step}
-                value={tolerance.value}
-                onChange={(e) => setTolerance({ ...tolerance, value: Number(e.target.value) })}
-                className="po-range h-2 flex-1 cursor-pointer"
-                aria-valuetext={toleranceLabel}
-              />
-              <span className="text-xs text-slate-400 num">{tolerance.mode === "amount" ? `$${range.max}` : `${range.max}%`}</span>
-              <output htmlFor="tolerance" className="w-20 rounded-lg bg-white px-2 py-1 text-center text-sm font-semibold text-indigo-700 ring-1 ring-slate-200 num">
-                {toleranceLabel}
-              </output>
-            </div>
-          </div>
         </section>
 
         {result && po && invoice ? (
           <>
-            <Kpis result={result} aiSeconds={aiSeconds} />
+            <Kpis result={result} />
             <LineTable result={result} />
             <div className="grid gap-6 lg:grid-cols-5">
               <div className="lg:col-span-3">
@@ -303,94 +245,54 @@ function StatusBadge({ approved, size = "lg" }: { approved: boolean; size?: "sm"
   );
 }
 
-function Kpis({ result, aiSeconds }: { result: ReturnType<typeof reconcile>; aiSeconds: number | null }) {
+function Kpis({ result }: { result: ReturnType<typeof reconcile> }) {
   const approved = result.status === "APPROVED_FOR_PAYMENT";
   const t = result.totals;
-  const reviewLines = result.lines.length;
-  const manualMinutes = Math.max(5, Math.round(3 + reviewLines * 1.5));
-  const autoSeconds = aiSeconds !== null ? Math.max(1, Math.ceil(aiSeconds)) : 4;
-  const typeCounts = (Object.keys(result.countsByType) as DiscrepancyType[]).filter((k) => result.countsByType[k] > 0);
-  const shortLines = result.lines.filter((l) => l.status === "SHORT_BILLED").length;
-  const withinOnly = result.lines.filter((l) => l.status === "WITHIN_TOLERANCE").length;
-  const notMatched = result.lines.filter((l) => l.kind !== "TAX" && l.status !== "MATCHED").length;
-  const approvedNote = [
-    shortLines > 0 && `${shortLines} short-billed line${shortLines === 1 ? "" : "s"} to confirm (backorder?)`,
-    withinOnly > 0 && `${withinOnly} minor variance${withinOnly === 1 ? "" : "s"} within ${formatTol(result)} tolerance`,
-  ].filter(Boolean);
+  const net = t.invoiceTotalCents - t.poTotalCents;
+  const flagged = result.flaggedLineCount;
+  const matched = result.matchedLineCount;
+  const total = flagged + matched;
 
   return (
-    <section id="summary" aria-label="Executive summary" className="grid scroll-mt-24 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <section id="summary" aria-label="Executive summary" className="grid scroll-mt-24 grid-cols-1 gap-4 md:grid-cols-3">
       <div className={cx("card relative overflow-hidden", approved ? "ring-emerald-200" : "ring-rose-200")}>
         <div className={cx("absolute inset-x-0 top-0 h-1", approved ? "bg-emerald-500" : "bg-rose-500")} />
-        <div className="text-xs font-medium text-slate-500">Reconciliation status</div>
+        <div className="text-xs font-medium text-slate-500">Reconciliation Status</div>
         <div className="mt-2.5">
           <StatusBadge approved={approved} />
         </div>
         <p className="mt-2.5 text-xs text-slate-500">
-          {approved
-            ? approvedNote.length
-              ? approvedNote.join("; ")
-              : notMatched > 0
-                ? "No overbilling; some lines billed below PO"
-                : "PO, receiving and invoice agree"
-            : `${formatUsd(t.heldCents)} exceeds the ${formatTol(result)} tolerance`}
+          {approved ? "Exact match on every line: PO, receiving and invoice agree" : `${flagged} line${flagged === 1 ? "" : "s"} differ from the PO. Exact match required`}
         </p>
       </div>
 
       <div className="card">
         <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-          Total variance
+          Net Amount Variance
           <TrendingUp className="size-4 text-slate-400" aria-hidden />
         </div>
-        <div className={cx("mt-2 text-2xl font-semibold tracking-tight num", t.netVarianceCents > 0 ? "text-rose-700" : "text-slate-900")}>
-          {formatUsd(t.netVarianceCents, { signed: true })}
-        </div>
+        <div className={cx("mt-2 text-2xl font-semibold tracking-tight num", net !== 0 ? "text-rose-700" : "text-slate-900")}>{formatUsd(net, { signed: net !== 0 })}</div>
         <p className="mt-1 text-xs text-slate-500 num">
-          Billed {formatUsd(t.invoiceTotalCents)} vs. supported {formatUsd(t.supportedTotalCents)}
+          Invoice {formatUsd(t.invoiceTotalCents)} − PO {formatUsd(t.poTotalCents)}
         </p>
       </div>
 
       <div className="card">
         <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-          Flagged line items
-          <AlertOctagon className="size-4 text-slate-400" aria-hidden />
+          Audit Breakdown
+          <ListChecks className="size-4 text-slate-400" aria-hidden />
         </div>
-        <div className="mt-2 flex items-baseline gap-2">
-          <span className={cx("text-2xl font-semibold tracking-tight num", result.flaggedLineCount ? "text-rose-700" : "text-slate-900")}>{result.flaggedLineCount}</span>
-          <span className="text-xs text-slate-500">of {result.lines.length} lines</span>
+        <div className="mt-2 text-2xl font-semibold tracking-tight num">
+          <span className={flagged ? "text-rose-700" : "text-slate-400"}>{flagged} Flagged</span>
+          <span className="mx-1.5 text-slate-300">·</span>
+          <span className="text-emerald-700">{matched} Matched</span>
         </div>
-        <div className="mt-1.5 flex flex-wrap gap-1">
-          {typeCounts.length === 0 ? (
-            <span className="text-xs text-slate-500">No discrepancies found</span>
-          ) : (
-            typeCounts.map((k) => (
-              <span key={k} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                {DISCREPANCY_LABELS[k]} · {result.countsByType[k]}
-              </span>
-            ))
-          )}
+        <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden>
+          <div className="bg-rose-500" style={{ width: `${total ? (flagged / total) * 100 : 0}%` }} />
+          <div className="bg-emerald-500" style={{ width: `${total ? (matched / total) * 100 : 0}%` }} />
         </div>
-      </div>
-
-      <div className="card">
-        <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-          Est. manual review time saved
-          <Clock className="size-4 text-slate-400" aria-hidden />
-        </div>
-        <div className="mt-2 flex items-baseline gap-2 text-2xl font-semibold tracking-tight num">
-          <span className="text-slate-400 line-through decoration-2">~{manualMinutes} mins</span>
-          <span className="text-indigo-700">→ {autoSeconds} secs</span>
-        </div>
-        <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
-          <Sparkles className="size-3.5 text-indigo-500" aria-hidden />
-          {aiSeconds !== null ? "Measured, incl. AI PDF extraction" : `Assumes ~1.5 min per line across ${reviewLines} lines`}
-        </p>
+        <p className="mt-1.5 text-xs text-slate-500">{total} lines incl. fees and sales tax</p>
       </div>
     </section>
   );
-}
-
-function formatTol(result: ReturnType<typeof reconcile>) {
-  const t = result.tolerance;
-  return t.mode === "amount" ? `$${t.value.toFixed(2)}` : `${t.value.toFixed(1)}%`;
 }

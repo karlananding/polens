@@ -53,10 +53,6 @@ body {
   animation: po-shimmer 1.4s ease-in-out infinite;
 }
 
-input[type="range"].po-range {
-  accent-color: var(--color-indigo-600);
-}
-
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

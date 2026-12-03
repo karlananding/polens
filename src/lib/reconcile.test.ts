@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { descriptionSimilarity, itemSimilarity, pairItems, skuSimilarity } from "./match";
-import { extendCents, isWithinTolerance, reconcile, toCents } from "./reconcile";
+import { extendCents, reconcile, toCents } from "./reconcile";
 import { getScenario } from "./scenarios";
 import type { DocumentData, ReconciledLine } from "./types";
 
@@ -17,15 +17,6 @@ describe("money helpers", () => {
     expect(extendCents(40, 54.99)).toBe(219960);
     expect(extendCents(3, 0.035)).toBe(11); // 10.5¢ rounds half-up
     expect(extendCents(1000, 0.0349)).toBe(3490);
-  });
-
-  it("applies amount and percent tolerances", () => {
-    expect(isWithinTolerance(2000, { mode: "amount", value: 20 }, 0)).toBe(true);
-    expect(isWithinTolerance(2001, { mode: "amount", value: 20 }, 0)).toBe(false);
-    expect(isWithinTolerance(0, { mode: "amount", value: 0 }, 0)).toBe(true);
-    expect(isWithinTolerance(500, { mode: "percent", value: 5 }, 10000)).toBe(true);
-    expect(isWithinTolerance(501, { mode: "percent", value: 5 }, 10000)).toBe(false);
-    expect(isWithinTolerance(1, { mode: "percent", value: 5 }, 0)).toBe(false);
   });
 });
 
@@ -130,28 +121,49 @@ describe("reconcile()", () => {
     expect(byType(r.lines, "TAX_MISMATCH")[0].amountCents).toBe(7000);
   });
 
-  it("marks favorable pricing as UNDER_BILLED without holding payment", () => {
+  it("strict: a price below the PO is still a discrepancy and holds", () => {
     const po = doc({ kind: "PO", lineItems: [{ id: "1", sku: "S", description: "Pens", qty: 10, unitPrice: 2 }] });
     const inv = doc({ kind: "INVOICE", lineItems: [{ id: "1", sku: "S", description: "Pens", qty: 10, unitPrice: 1.9 }] });
     const r = reconcile(po, inv);
-    expect(r.lines[0].status).toBe("UNDER_BILLED");
-    expect(r.status).toBe("APPROVED_FOR_PAYMENT");
+    expect(r.lines[0].status).toBe("FLAGGED");
+    expect(r.lines[0].fields).toEqual(["PRICE", "AMT"]);
+    expect(byType(r.lines, "PRICE_VARIANCE")[0].amountCents).toBe(-100);
+    expect(r.status).toBe("HOLD_FOR_REVIEW");
   });
 
-  it("flags short billing as QTY_SHORT (review, not a payment hold)", () => {
+  it("strict: even a one-cent amount difference holds; float noise does not", () => {
+    const line = (unitPrice: number) => [{ id: "1", sku: "S", description: "Bolt", qty: 3, unitPrice }];
+    const po = doc({ kind: "PO", lineItems: line(0.1) });
+    expect(reconcile(po, doc({ kind: "INVOICE", lineItems: line(0.1 + 0.2 - 0.2) })).status).toBe("APPROVED_FOR_PAYMENT");
+    const cent = reconcile(po, doc({ kind: "INVOICE", lineItems: line(0.1033334) }));
+    expect(cent.status).toBe("HOLD_FOR_REVIEW");
+    expect(cent.lines[0].fields).toContain("PRICE");
+  });
+
+  it("strict: a PO line missing from the invoice is flagged MISSING and holds", () => {
+    const po = doc({ kind: "PO", lineItems: [{ id: "1", sku: "A-1", description: "Chair", qty: 1, unitPrice: 100 }, { id: "2", sku: "B-2", description: "Lamp", qty: 2, unitPrice: 40 }] });
+    const inv = doc({ kind: "INVOICE", lineItems: [{ id: "1", sku: "A-1", description: "Chair", qty: 1, unitPrice: 100 }] });
+    const r = reconcile(po, inv);
+    const missing = r.lines.find((l) => l.matchType === "UNMATCHED_PO")!;
+    expect(missing.status).toBe("FLAGGED");
+    expect(missing.fields).toEqual(["MISSING"]);
+    expect([r.flaggedLineCount, r.matchedLineCount]).toEqual([1, 1]);
+    expect(r.status).toBe("HOLD_FOR_REVIEW");
+  });
+
+  it("flags short billing as QTY_SHORT and holds (strict)", () => {
     const po = doc({ kind: "PO", lineItems: [{ id: "1", sku: "S", description: "Pens", qty: 50, unitPrice: 12.4 }] });
     const inv = doc({ kind: "INVOICE", lineItems: [{ id: "1", sku: "S", description: "Pens", qty: 45, unitPrice: 12.4 }] });
     const r = reconcile(po, inv);
     const [line] = r.lines;
-    expect(line.status).toBe("SHORT_BILLED");
-    expect(line.discrepancies).toMatchObject([{ type: "QTY_SHORT", amountCents: -6200, informational: true }]);
+    expect(line.status).toBe("FLAGGED");
+    expect(line.discrepancies).toMatchObject([{ type: "QTY_SHORT", amountCents: -6200 }]);
     expect(line.discrepancies[0].detail).toMatch(/Billed 45 of 50 ordered: 5 units \(\$62\.00\) still open/);
-    expect(r.status).toBe("APPROVED_FOR_PAYMENT");
-    expect(r.totals.heldCents).toBe(0);
+    expect(r.status).toBe("HOLD_FOR_REVIEW");
     expect(r.countsByType.QTY_SHORT).toBe(1);
   });
 
-  it("never reports MATCHED when qty, unit price or amount differ (randomized)", () => {
+  it("MATCHED only on an exact match; anything else holds (randomized)", () => {
     let seed = 42;
     const rand = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
     const pick = <T,>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
@@ -161,15 +173,13 @@ describe("reconcile()", () => {
       const invQty = pick([poQty, poQty, poQty - 1, poQty + 1, 0]);
       const invPrice = pick([poPrice, poPrice, poPrice + 0.01, poPrice - 0.01, poPrice + 0.0005]);
       const received = pick([undefined, poQty, Math.max(0, poQty - 1)]);
-      const tolerance = { mode: pick(["amount", "percent"] as const), value: pick([0, 5, 25]) };
       const po = doc({ kind: "PO", lineItems: [{ id: "1", sku: "S-1", description: "Thing", qty: poQty, unitPrice: poPrice, receivedQty: received }] });
       const inv = doc({ kind: "INVOICE", lineItems: [{ id: "1", sku: "S-1", description: "Thing", qty: invQty, unitPrice: invPrice }] });
-      const line = reconcile(po, inv, tolerance).lines.find((l) => l.kind === "ITEM")!;
-      if (line.status === "MATCHED") {
-        expect(line.invoice!.qty).toBe(line.po!.qty);
-        expect(Math.abs(line.invoice!.unitPrice - line.po!.unitPrice)).toBeLessThanOrEqual(0.001);
-        expect(line.invoice!.totalCents).toBe(line.po!.totalCents);
-      }
+      const r = reconcile(po, inv);
+      const line = r.lines.find((l) => l.kind === "ITEM")!;
+      const exact = invQty === poQty && invPrice === poPrice && (received === undefined || invQty <= received);
+      expect(line.status).toBe(exact ? "MATCHED" : "FLAGGED");
+      expect(r.status).toBe(exact ? "APPROVED_FOR_PAYMENT" : "HOLD_FOR_REVIEW");
       if (invQty > poQty) expect(line.discrepancies.some((d) => d.type === "QTY_OVERBILLED")).toBe(true);
       if (invQty < poQty) expect(line.discrepancies.some((d) => d.type === "QTY_SHORT")).toBe(true);
     }
@@ -191,10 +201,7 @@ describe("demo scenarios", () => {
     const coded = strict.lines.filter((l) => l.fields.length).map((l) => l.fields);
     expect(coded).toEqual([["PRICE", "AMT"], ["QTY", "AMT"], ["UNORDERED", "AMT"]]);
 
-    // A $20 tolerance clears only the price creep.
-    const loose = reconcile(po, invoice, { mode: "amount", value: 20 });
-    expect(loose.flaggedLineCount).toBe(2);
-    expect(loose.status).toBe("HOLD_FOR_REVIEW");
+    expect(strict.matchedLineCount).toBe(strict.lines.length - 3);
   });
 
   it("Auto-Approved: clean three-way match with zero variance", () => {
@@ -203,7 +210,7 @@ describe("demo scenarios", () => {
     expect(r.status).toBe("APPROVED_FOR_PAYMENT");
     expect(r.totals.netVarianceCents).toBe(0);
     expect(r.totals.invoiceTotalCents).toBe(r.totals.poTotalCents);
-    expect(r.discrepancyLineCount).toBe(0);
+    expect(r.flaggedLineCount).toBe(0);
     expect(r.lines.flatMap((l) => l.fields)).toEqual([]);
     expect(po.lineItems.every((l) => l.receivedQty === l.qty)).toBe(true);
   });

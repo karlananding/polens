@@ -57,12 +57,12 @@ describe("sample files", () => {
       return { doc, line: reconcile(A.po, doc).lines[0] };
     }
 
-    it("lower qty → SHORT_BILLED with a QTY_SHORT finding", async () => {
+    it("lower qty → FLAGGED with a QTY_SHORT finding", async () => {
       const { doc, line } = await reupload(45, true);
       expect(doc.lineItems[0].qty).toBe(45);
       expect(doc.warnings).toEqual([]);
       expect([line.po!.qty, line.invoice!.qty]).toEqual([50, 45]);
-      expect(line.status).toBe("SHORT_BILLED");
+      expect(line.status).toBe("FLAGGED");
       expect(line.discrepancies.map((d) => d.type)).toEqual(["QTY_SHORT"]);
     });
 
@@ -253,16 +253,12 @@ describe("fromExtracted", () => {
 });
 
 describe("disputeEmail", () => {
-  it("itemizes only over-tolerance discrepancies", () => {
+  it("itemizes every flagged discrepancy", () => {
     const s = SCENARIOS[0];
-    const r = reconcile(s.po, s.invoice, { mode: "amount", value: 20 });
-    const email = disputeEmail(r, s.po, s.invoice)!;
-    expect(email.body).toContain("Fuel & Freight Surcharge");
-    expect(email.body).not.toContain("DRV-IMP20V");
-    expect(email.subject).toContain("$126.19"); // $45 surcharge + $75 over-billed gloves + 8.25% tax on the $75
     const strict = disputeEmail(reconcile(s.po, s.invoice), s.po, s.invoice)!;
     expect(strict.subject).toContain("$147.84"); // $20 + $75 + $45 + 8.25% tax on $95 of goods
     expect(strict.body).toContain("Undisputed balance: $4,166.11");
+    for (const s2 of ["Fuel & Freight Surcharge", "DRV-IMP20V", "GLV-NIT-L"]) expect(strict.body).toContain(s2);
     expect(disputeEmail(reconcile(SCENARIOS[1].po, SCENARIOS[1].invoice), SCENARIOS[1].po, SCENARIOS[1].invoice)).toBeNull();
   });
 });

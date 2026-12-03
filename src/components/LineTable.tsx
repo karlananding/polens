@@ -11,11 +11,7 @@ type Filter = "all" | "discrepancies" | "matched";
 
 const STATUS_STYLE: Record<LineStatus, string> = {
   FLAGGED: "bg-red-50 text-red-700 ring-red-200",
-  WITHIN_TOLERANCE: "bg-amber-50 text-amber-800 ring-amber-200",
   MATCHED: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  SHORT_BILLED: "bg-amber-50 text-amber-800 ring-amber-300",
-  UNDER_BILLED: "bg-sky-50 text-sky-700 ring-sky-200",
-  NOT_BILLED: "bg-slate-100 text-slate-600 ring-slate-200",
 };
 
 export const FIELD_STYLE: Record<FieldFlag, string> = {
@@ -28,8 +24,8 @@ export const FIELD_STYLE: Record<FieldFlag, string> = {
 
 export const FIELD_TITLE: Record<FieldFlag, string> = {
   QTY: "Quantity differs from PO (or exceeds received)",
-  PRICE: "Unit price differs from PO by more than $0.001",
-  AMT: "Line amount off beyond tolerance, or printed amount ≠ qty × price",
+  PRICE: "Unit price differs from PO",
+  AMT: "Line amount differs from PO, or printed amount ≠ qty × price",
   UNORDERED: "Invoice line or fee not on the PO",
   MISSING: "PO line missing from the invoice",
 };
@@ -37,9 +33,9 @@ export const FIELD_TITLE: Record<FieldFlag, string> = {
 /** Bold red text on a soft red cell for any triggered field. */
 const HOT = "bg-red-50 font-bold text-red-600";
 
-/** Only a line with no field codes, no discrepancies and no variance counts as matched. */
+/** Strict exact match, as decided by the engine. */
 export function isMatched(l: ReconciledLine) {
-  return l.status === "MATCHED" && l.fields.length === 0 && l.discrepancies.length === 0 && l.varianceCents === 0;
+  return l.status === "MATCHED";
 }
 
 /** Row identifier used by the Findings chips: SKU, fee code, or a slug of the label. */
@@ -99,7 +95,7 @@ function Findings({ result, onJump }: { result: DiscrepancyResult; onJump: (id: 
                 title={l.discrepancies.map((d) => `${DISCREPANCY_LABELS[d.type]}: ${d.detail} (${formatCents(d.amountCents)})`).join("\n") || undefined}
                 className={cx(
                   "inline-flex items-center gap-1.5 rounded-lg bg-white py-1 pl-2 pr-1 text-xs ring-1 transition hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500",
-                  l.status === "FLAGGED" ? "ring-red-300 hover:ring-red-500" : "ring-amber-300 hover:ring-amber-500",
+                  "ring-red-300 hover:ring-red-500",
                 )}
               >
                 <span className="font-semibold text-slate-800 num">Row #{n}</span>
@@ -263,7 +259,7 @@ export function LineTable({ result }: { result: DiscrepancyResult }) {
                   <td className="border-l border-slate-100 px-2.5 py-2.5 text-right text-slate-700 num">{item && l.po ? formatUnit(l.po.unitPrice) : <Dash />}</td>
                   <Cell hot={f.has("PRICE")}>{item && l.invoice ? formatUnit(l.invoice.unitPrice) : <Dash />}</Cell>
                   <Cell hot={f.has("PRICE")}>
-                    {d.price !== undefined ? Math.abs(d.price) <= 0.001 ? <span className="text-slate-300">$0.00</span> : signedUnit(d.price) : <Dash />}
+                    {d.price !== undefined ? d.price === 0 ? <span className="text-slate-300">$0.00</span> : signedUnit(d.price) : <Dash />}
                   </Cell>
 
                   {/* Amount */}

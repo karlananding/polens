@@ -65,23 +65,14 @@ export interface Discrepancy {
   /** Overbilled exposure in cents (negative = vendor under-charged). */
   amountCents: number;
   detail: string;
-  /** True when the amount is at or under the configured tolerance. */
-  withinTolerance: boolean;
-  /** Needs review but never blocks payment (e.g. billed fewer units than ordered). */
-  informational?: boolean;
 }
 
 export type LineKind = "ITEM" | "FEE" | "TAX";
 
 export type MatchType = "EXACT" | "FUZZY" | "UNMATCHED_INVOICE" | "UNMATCHED_PO" | "SUMMARY";
 
-export type LineStatus =
-  | "MATCHED" // agrees with the PO
-  | "FLAGGED" // at least one discrepancy over tolerance
-  | "WITHIN_TOLERANCE" // discrepancies exist but all fall inside tolerance
-  | "SHORT_BILLED" // billed fewer units than ordered: review backorder / partial shipment
-  | "UNDER_BILLED" // vendor billed less than the PO allows (favorable)
-  | "NOT_BILLED"; // on the PO but missing from the invoice
+/** Strict exact match: a line either agrees with the PO on every field or is flagged. */
+export type LineStatus = "MATCHED" | "FLAGGED";
 
 export interface LineSide {
   sku: string;
@@ -112,20 +103,11 @@ export interface ReconciledLine {
   diffs: { qty?: number; price?: number; amountCents?: number; qtyVsReceived?: number; varianceVsAmountCents?: number; statedVsComputedCents?: number };
 }
 
-export type ToleranceMode = "amount" | "percent";
-
-export interface Tolerance {
-  mode: ToleranceMode;
-  /** Dollars when mode = "amount", percent when mode = "percent". */
-  value: number;
-}
-
 export type ReconciliationStatus = "APPROVED_FOR_PAYMENT" | "HOLD_FOR_REVIEW";
 
 export interface DiscrepancyResult {
   status: ReconciliationStatus;
   lines: ReconciledLine[];
-  tolerance: Tolerance;
   totals: {
     poSubtotalCents: number;
     poTotalCents: number;
@@ -137,13 +119,11 @@ export interface DiscrepancyResult {
     netVarianceCents: number;
     /** Sum of positive discrepancy amounts (overbilling exposure). */
     exposureCents: number;
-    /** Exposure over tolerance: what blocks payment. */
-    heldCents: number;
   };
-  /** Lines with at least one discrepancy over tolerance. */
+  /** Lines with any field code or discrepancy. */
   flaggedLineCount: number;
-  /** Lines with any discrepancy at all, including those within tolerance. */
-  discrepancyLineCount: number;
+  /** Lines that agree with the PO exactly. */
+  matchedLineCount: number;
   countsByType: Record<DiscrepancyType, number>;
   /** Expected sales tax rate (percent) used for the tax check, if known. */
   expectedTaxRate: number | null;

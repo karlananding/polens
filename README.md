@@ -13,8 +13,8 @@ AI reads messy documents; deterministic TypeScript does every dollar of math.
   - `Sample_PO_2026.csv`: ERP export, `Line_No, Item_SKU, Product_Description, Order_Qty, Unit_Cost, Line_Total`
   - `Sample_Vendor_Invoice.xlsx`: vendor packing slip, `Amount | Qty_Shipped | Item_Name | Part_Code | Price_Each`, header on row 5 under letterhead rows, with live formulas
 - **Dual dropzones** for the PO and vendor invoice: `.csv` (PapaParse) and `.xlsx/.xls` (SheetJS) are parsed in the browser; `.pdf/.txt` go to `/api/parse-document` (Gemini 2.5 Flash + JSON Schema structured output).
-- **Reconciliation engine** (`src/lib/reconcile.ts`): integer-cent math, fuzzy SKU/description matching, discrepancy types (`PRICE_VARIANCE`, `QTY_OVERBILLED`, `QTY_SHORT`, `AMOUNT_MISMATCH`, `UNORDERED_FEE`, `TAX_MISMATCH`), per-line field codes, and a $ or % tolerance that switches between `AUTO-APPROVED` and `HOLD FOR REVIEW` in real time.
-- **Outputs**: KPI cards, filterable line-item table, a vendor dispute email (copy), a reconciliation CSV download and Excel-ready TSV.
+- **Reconciliation engine** (`src/lib/reconcile.ts`): integer-cent math, fuzzy SKU/description matching, discrepancy types (`PRICE_VARIANCE`, `QTY_OVERBILLED`, `QTY_SHORT`, `AMOUNT_MISMATCH`, `UNORDERED_FEE`, `TAX_MISMATCH`), per-line field codes, and strict exact matching: any qty, price or amount difference (to the cent), unordered charge or missing PO line sets `HOLD FOR REVIEW`; only zero discrepancies is `AUTO-APPROVED`.
+- **Outputs**: 3 KPI cards (status, net variance Invoice − PO, flagged vs matched), filterable line-item table, a vendor dispute email (copy), a reconciliation CSV download and Excel-ready TSV.
 
 ## Develop
 
@@ -37,7 +37,7 @@ npm run build
 ```
 src/lib/types.ts        LineItem, DocumentData, DiscrepancyResult …
 src/lib/match.ts        SKU normalization, Levenshtein, token Dice, greedy pairing
-src/lib/reconcile.ts    deterministic rules + tolerance
+src/lib/reconcile.ts    deterministic strict-match rules
 src/lib/normalize.ts    header aliasing, fee/tax/summary row detection, AI JSON → DocumentData
 src/lib/parse-file.ts   browser ingestion (CSV / XLSX / PDF→API)
 src/lib/outputs.ts      sample CSVs, accounting export, dispute email

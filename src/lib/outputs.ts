@@ -16,10 +16,6 @@ const dollars = (cents: number) => (cents / 100).toFixed(2);
 export const STATUS_LABELS: Record<LineStatus, string> = {
   MATCHED: "Matched",
   FLAGGED: "Flagged",
-  WITHIN_TOLERANCE: "Within tolerance",
-  SHORT_BILLED: "Short-billed",
-  UNDER_BILLED: "Under PO",
-  NOT_BILLED: "Not billed",
 };
 
 export function lineLabel(l: ReconciledLine): string {
@@ -67,7 +63,7 @@ export function resultToRows(result: DiscrepancyResult, po: DocumentData, invoic
       dollars(l.varianceCents),
       l.discrepancies.map((d) => d.type).join("; "),
       STATUS_LABELS[l.status],
-      l.discrepancies.map((d) => d.detail + (d.informational ? " (review; does not hold payment)" : d.withinTolerance ? " (within tolerance)" : "")).join("; "),
+      [...l.discrepancies.map((d) => d.detail), ...(l.fields.includes("MISSING") ? ["On the PO but not on the invoice"] : [])].join("; "),
     ]);
   }
   const t = result.totals;
@@ -94,13 +90,13 @@ export function disputeEmail(result: DiscrepancyResult, po: DocumentData, invoic
   const vendor = invoice.vendor || po.vendor || "your team";
   const invNo = invoice.documentNumber || "(invoice number)";
   const poNo = po.documentNumber || "(PO number)";
-  let disputed = flagged.reduce((s, l) => s + l.discrepancies.filter((d) => !d.withinTolerance).reduce((a, d) => a + Math.max(0, d.amountCents), 0), 0);
+  let disputed = flagged.reduce((s, l) => s + l.discrepancies.reduce((a, d) => a + Math.max(0, d.amountCents), 0), 0);
 
   const bullets: string[] = [];
   flagged.forEach((l) => {
     const ref = l.invoice?.sku || l.po?.sku;
     const name = `${ref ? `${ref} — ` : ""}${lineLabel(l)}`;
-    for (const d of l.discrepancies.filter((x) => !x.withinTolerance)) {
+    for (const d of l.discrepancies) {
       bullets.push(`  ${bullets.length + 1}. ${name}\n     ${DISCREPANCY_LABELS[d.type]}: ${d.detail}. Difference: ${formatCents(d.amountCents)}`);
     }
   });
@@ -110,7 +106,7 @@ export function disputeEmail(result: DiscrepancyResult, po: DocumentData, invoic
   const disputedMerch = flagged
     .filter((l) => l.kind === "ITEM")
     .flatMap((l) => l.discrepancies)
-    .filter((d) => !d.withinTolerance && d.amountCents > 0)
+    .filter((d) => d.amountCents > 0)
     .reduce((s, d) => s + d.amountCents, 0);
   const taxOnDisputed = invoiceTaxed && result.expectedTaxRate ? Math.round((disputedMerch * result.expectedTaxRate) / 100) : 0;
   if (taxOnDisputed > 0) {

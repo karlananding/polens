@@ -21,8 +21,8 @@ const STEPS = [
   },
   {
     icon: Scale,
-    title: "4. Tolerance & decision",
-    body: "Each discrepancy is compared with your tolerance: a fixed dollar amount, or a percent of the PO line value (of the PO total for unordered charges). If any finding exceeds it, the invoice is set to HOLD FOR REVIEW; otherwise it is AUTO-APPROVED for payment. Moving the slider recalculates instantly.",
+    title: "4. Strict decision",
+    body: "Matching is exact. Any difference in quantity, unit price or line amount (to the cent), any charge not on the PO and any PO line missing from the invoice flags that line and sets the invoice to HOLD FOR REVIEW. Only an invoice with zero discrepancies is AUTO-APPROVED for payment.",
   },
   {
     icon: UserCheck,
@@ -45,7 +45,7 @@ export function HowItWorks({ open, onClose }: { open: boolean; onClose: () => vo
       </p>
       <div className="mt-4 rounded-xl bg-slate-50 p-3 text-center font-mono text-[11px] text-slate-600 ring-1 ring-slate-200">
         PDF / XLSX / CSV → <span className="text-indigo-700">Gemini JSON Schema</span> | <span className="text-indigo-700">browser parser</span> → normalize → match →{" "}
-        <span className="text-indigo-700">rules engine (¢)</span> → tolerance → approve / hold → human review
+        <span className="text-indigo-700">rules engine (¢)</span> → exact match → approve / hold → human review
       </div>
       <ol className="mt-5 space-y-4">
         {STEPS.map(({ icon: Icon, title, body }) => (

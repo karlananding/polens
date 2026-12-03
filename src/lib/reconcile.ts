@@ -9,12 +9,16 @@
  * the receiving record) supports paying, then explains any difference as one
  * or more typed discrepancies:
  *
- *   PRICE_VARIANCE  invoice unit price above the PO unit price
- *   QTY_OVERBILLED  billed qty above what was ordered or received
- *   UNORDERED_FEE   ghost line items, or freight / surcharges not on the PO
- *   TAX_MISMATCH    sales tax that doesn't match the PO's tax rate
+ *   PRICE_VARIANCE   invoice unit price differs from the PO unit price
+ *   QTY_OVERBILLED   billed qty above what was ordered or received
+ *   QTY_SHORT        billed qty below what was ordered
+ *   AMOUNT_MISMATCH  printed line amount ≠ qty × unit price
+ *   UNORDERED_FEE    ghost line items, or freight / surcharges not on the PO
+ *   TAX_MISMATCH     sales tax that doesn't match the PO's tax rate
  *
- * A configurable tolerance decides whether each discrepancy blocks payment.
+ * Matching is strict: any qty, unit price or amount difference (amounts to the
+ * cent, so only float noise under $0.005 is ignored), any unordered line and
+ * any PO line missing from the invoice flags the line and holds the invoice.
  */
 
 import { descriptionSimilarity, normalizeSku, pairItems } from "./match";
@@ -27,10 +31,7 @@ import type {
   LineItem,
   LineSide,
   ReconciledLine,
-  Tolerance,
 } from "./types";
-
-export const DEFAULT_TOLERANCE: Tolerance = { mode: "amount", value: 0 };
 
 /** Sales tax is allowed this much rounding slack before it is flagged. */
 export const TAX_ROUNDING_SLACK_CENTS = 2;
@@ -70,9 +71,10 @@ function statedGap(s: LineSide | undefined): number {
 
 /**
  * Field codes for the Findings chips and the red table cells. Pure function of
- * the parsed numbers, the line's discrepancies and the tolerance.
+ * the parsed numbers and the line's discrepancies. Exact match: amounts are in
+ * integer cents, unit prices are compared after rounding away float noise.
  */
-export function deriveFields(line: Omit<ReconciledLine, "status" | "fields" | "diffs">, tolerance: Tolerance, poTotalCents: number) {
+export function deriveFields(line: Omit<ReconciledLine, "status" | "fields" | "diffs">) {
   const { po, invoice: inv } = line;
   const fields: ReconciledLine["fields"] = [];
   const diffs: ReconciledLine["diffs"] = {};
@@ -87,7 +89,7 @@ export function deriveFields(line: Omit<ReconciledLine, "status" | "fields" | "d
       const overReceived = po.receivedQty !== undefined && inv.qty > po.receivedQty + 1e-9;
       if (overReceived) diffs.qtyVsReceived = round6(inv.qty - po.receivedQty!);
       if (Math.abs(diffs.qty) > 1e-9 || overReceived) fields.push("QTY");
-      if (Math.abs(diffs.price) > 0.001) fields.push("PRICE");
+      if (diffs.price !== 0) fields.push("PRICE");
     }
   } else if (inv) {
     diffs.amountCents = inv.totalCents;
@@ -100,25 +102,13 @@ export function deriveFields(line: Omit<ReconciledLine, "status" | "fields" | "d
     // Tax has its own rate check; a derived difference that follows other lines isn't AMT.
     if (line.discrepancies.some((d) => d.type === "TAX_MISMATCH")) fields.push("AMT");
   } else if (inv) {
-    const base = po ? po.totalCents : poTotalCents;
-    const amountOff = !isWithinTolerance(diffs.amountCents ?? 0, tolerance, base);
-    const varianceOff = line.varianceCents > 0 && !isWithinTolerance(line.varianceCents, tolerance, base);
-    if (amountOff || varianceOff || gap) fields.push("AMT");
+    if ((diffs.amountCents ?? 0) !== 0 || line.varianceCents !== 0 || gap) fields.push("AMT");
   }
   return { fields, diffs };
 }
 
 function round6(n: number) {
   return Math.round(n * 1e6) / 1e6;
-}
-
-/** Is a discrepancy small enough to pass under the configured tolerance? */
-export function isWithinTolerance(amountCents: number, tolerance: Tolerance, baseCents: number): boolean {
-  const exposure = Math.abs(amountCents);
-  if (exposure === 0) return true;
-  if (tolerance.mode === "amount") return exposure <= toCents(Math.max(0, tolerance.value));
-  if (baseCents <= 0) return false;
-  return exposure * 100 <= baseCents * Math.max(0, tolerance.value) + 1e-9;
 }
 
 function money(cents: number): string {
@@ -135,9 +125,9 @@ function fmtQty(n: number): string {
   return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
 }
 
-/** Qty equal, unit price within $0.001, and extended amount equal to the cent. */
+/** Exact match: qty equal, unit price equal (float noise aside), extended amount equal to the cent. */
 export function sidesAgree(po: LineSide, inv: LineSide): boolean {
-  return Math.abs(po.qty - inv.qty) < 1e-9 && Math.abs(po.unitPrice - inv.unitPrice) <= 0.001 && po.totalCents === inv.totalCents;
+  return round6(po.qty - inv.qty) === 0 && round6(po.unitPrice - inv.unitPrice) === 0 && po.totalCents === inv.totalCents;
 }
 
 function sumCents(values: number[]): number {
@@ -162,40 +152,22 @@ function feeSimilarity(po: Fee, inv: Fee): number {
   return descriptionSimilarity(po.label, inv.label);
 }
 
-export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: Tolerance = DEFAULT_TOLERANCE): DiscrepancyResult {
+export function reconcile(po: DocumentData, invoice: DocumentData): DiscrepancyResult {
   const lines: ReconciledLine[] = [];
   const poSubtotalCents = sumCents(po.lineItems.map((i) => extendCents(i.qty, i.unitPrice)));
   const poFeesCents = sumCents(po.fees.map((f) => toCents(f.amount)));
   const poTotalCents = poSubtotalCents + poFeesCents + toCents(po.tax);
 
-  const finish = (line: Omit<ReconciledLine, "status" | "fields" | "diffs">, underBilled = false): ReconciledLine => {
-    const { fields, diffs } = deriveFields(line, tolerance, poTotalCents);
-    const blocking = line.discrepancies.filter((d) => !d.withinTolerance && !d.informational);
-    let status: ReconciledLine["status"];
-    if (line.matchType === "UNMATCHED_PO") status = "NOT_BILLED";
-    else if (blocking.length) status = "FLAGGED";
-    else if (line.discrepancies.some((d) => d.type === "QTY_SHORT")) status = "SHORT_BILLED";
-    else if (line.discrepancies.length) status = "WITHIN_TOLERANCE";
-    else if (underBilled) status = "UNDER_BILLED";
-    else status = "MATCHED";
-    // Strict gate: a MATCHED item or fee agrees with the PO on qty, unit price and amount.
-    // (Sales tax has its own rate check; its variance follows the flagged lines.)
-    if (status === "MATCHED" && line.kind !== "TAX" && line.po && line.invoice && !sidesAgree(line.po, line.invoice)) {
-      status = line.invoice.totalCents > line.po.totalCents ? "FLAGGED" : "UNDER_BILLED";
-    }
-    // A line with any field code is never MATCHED (codes and status come from the same numbers).
-    if (status === "MATCHED" && fields.length) status = "FLAGGED";
+  const finish = (line: Omit<ReconciledLine, "status" | "fields" | "diffs">): ReconciledLine => {
+    const { fields, diffs } = deriveFields(line);
+    // Strict: a line is MATCHED only when nothing at all differs. (Sales tax has its own
+    // rate check; a tax difference that only follows other flagged lines isn't a new finding.)
+    const differs = line.kind !== "TAX" && line.po && line.invoice && !sidesAgree(line.po, line.invoice);
+    const status: ReconciledLine["status"] = fields.length || line.discrepancies.length || differs ? "FLAGGED" : "MATCHED";
     return { ...line, status, fields, diffs };
   };
 
-  const discrepancy = (type: DiscrepancyType, amountCents: number, detail: string, baseCents: number, informational = false): Discrepancy => ({
-    type,
-    amountCents,
-    detail,
-    // Informational findings never hold payment, so tolerance doesn't apply to them.
-    withinTolerance: informational || isWithinTolerance(amountCents, tolerance, baseCents),
-    ...(informational ? { informational } : {}),
-  });
+  const discrepancy = (type: DiscrepancyType, amountCents: number, detail: string): Discrepancy => ({ type, amountCents, detail });
 
   // ---- Merchandise lines ------------------------------------------------
   const pairs = pairItems(po.lineItems, invoice.lineItems);
@@ -221,7 +193,7 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
           varianceCents: inv.totalCents,
           discrepancies:
             inv.totalCents > 0
-              ? [discrepancy("UNORDERED_FEE", inv.totalCents, `"${invItem.description || invItem.sku}" is not on the PO`, poTotalCents)]
+              ? [discrepancy("UNORDERED_FEE", inv.totalCents, `"${invItem.description || invItem.sku}" is not on the PO`)]
               : [],
         }),
       );
@@ -236,7 +208,6 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
     const supportedCents = extendCents(acceptedQty, Math.min(invItem.unitPrice, poItem.unitPrice));
     supportedMerchCents += supportedCents;
     const varianceCents = inv.totalCents - supportedCents;
-    const lineBase = poSide.totalCents;
 
     const found: Discrepancy[] = [];
     const priceDelta = invItem.unitPrice - poItem.unitPrice;
@@ -248,7 +219,6 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
           "PRICE_VARIANCE",
           priceCents,
           `Unit price ${unit(invItem.unitPrice)} vs PO ${unit(poItem.unitPrice)} (+${unit(priceDelta)} × ${acceptedQty})`,
-          lineBase,
         ),
       );
     }
@@ -261,7 +231,7 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
         received !== undefined && received < poItem.qty
           ? `Billed ${invItem.qty}, received ${received} (ordered ${poItem.qty})`
           : `Billed ${invItem.qty}, ordered ${poItem.qty}`;
-      found.push(discrepancy("QTY_OVERBILLED", qtyCents, `${why}: ${overQty} unit${overQty === 1 ? "" : "s"} over`, lineBase));
+      found.push(discrepancy("QTY_OVERBILLED", qtyCents, `${why}: ${overQty} unit${overQty === 1 ? "" : "s"} over`));
     }
     const printedGap = statedGap(inv);
     if (printedGap) {
@@ -271,15 +241,23 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
           "AMOUNT_MISMATCH",
           printedGap,
           `Printed amount ${money(inv.statedTotalCents!)} ≠ ${fmtQty(invItem.qty)} × ${unit(invItem.unitPrice)} = ${money(inv.totalCents)}`,
-          lineBase,
+        ),
+      );
+    }
+    if (priceDelta < -1e-9) {
+      // Billed below the PO price: favorable, but still not an exact match.
+      found.push(
+        discrepancy(
+          "PRICE_VARIANCE",
+          extendCents(invItem.qty, priceDelta),
+          `Unit price ${unit(invItem.unitPrice)} vs PO ${unit(poItem.unitPrice)} (−${unit(-priceDelta)} × ${fmtQty(invItem.qty)}, below PO)`,
         ),
       );
     }
     const shortQty = poItem.qty - invItem.qty;
     if (shortQty > 1e-9) {
-      // Billed fewer units than ordered. Paying for what was billed is safe, so this
-      // never holds the invoice, but the line is not a match: someone should confirm
-      // a backorder / partial shipment and keep the balance open on the PO.
+      // Billed fewer units than ordered: confirm a backorder / partial shipment and
+      // keep the balance open on the PO before approving.
       const received = poItem.receivedQty;
       const open = `${fmtQty(shortQty)} unit${shortQty === 1 ? "" : "s"} (${money(extendCents(shortQty, poItem.unitPrice))}) still open on the PO`;
       const why =
@@ -288,7 +266,7 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
           : invItem.qty < received
             ? `Billed ${fmtQty(invItem.qty)}, received ${fmtQty(received)} of ${fmtQty(poItem.qty)} ordered: ${fmtQty(received - invItem.qty)} received unit(s) not yet billed`
             : `Billed ${fmtQty(invItem.qty)} = received ${fmtQty(received)} of ${fmtQty(poItem.qty)} ordered: ${open}`;
-      found.push(discrepancy("QTY_SHORT", -extendCents(shortQty, poItem.unitPrice), why, lineBase, true));
+      found.push(discrepancy("QTY_SHORT", -extendCents(shortQty, poItem.unitPrice), why));
     }
 
     lines.push(
@@ -301,7 +279,7 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
         invoice: inv,
         varianceCents,
         discrepancies: found,
-      }, priceDelta < -1e-9),
+      }),
     );
   });
 
@@ -344,7 +322,7 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
           invoice: inv,
           varianceCents: inv.totalCents,
           discrepancies:
-            inv.totalCents > 0 ? [discrepancy("UNORDERED_FEE", inv.totalCents, `${fee.label} was not approved on the PO`, poTotalCents)] : [],
+            inv.totalCents > 0 ? [discrepancy("UNORDERED_FEE", inv.totalCents, `${fee.label} was not approved on the PO`)] : [],
         }),
       );
       return;
@@ -364,7 +342,7 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
         invoice: inv,
         varianceCents: inv.totalCents - supported,
         discrepancies:
-          over > 0 ? [discrepancy("UNORDERED_FEE", over, `${fee.label} ${money(inv.totalCents)} exceeds approved ${money(poSide.totalCents)}`, poSide.totalCents)] : [],
+          over > 0 ? [discrepancy("UNORDERED_FEE", over, `${fee.label} ${money(inv.totalCents)} exceeds approved ${money(poSide.totalCents)}`)] : [],
       }),
     );
   });
@@ -385,7 +363,7 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
     const found: Discrepancy[] = [];
     if (rate === null) {
       supportedTaxCents = 0;
-      found.push(discrepancy("TAX_MISMATCH", invTaxCents, "Invoice charges sales tax but the PO has no tax terms", poTotalCents));
+      found.push(discrepancy("TAX_MISMATCH", invTaxCents, "Invoice charges sales tax but the PO has no tax terms"));
     } else {
       // Arithmetic check: tax the vendor should have charged on what they billed.
       const expectedOnBilled = Math.round((billedMerchCents * rate) / 100);
@@ -399,7 +377,6 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
             "TAX_MISMATCH",
             diff,
             `Tax ${money(invTaxCents)} (${billedRate.toFixed(2)}%) vs expected ${money(expectedOnBilled)} at PO rate ${rate.toFixed(2)}%`,
-            poTaxCents || poTotalCents,
           ),
         );
       }
@@ -430,7 +407,6 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
   return {
     status: flaggedLineCount > 0 ? "HOLD_FOR_REVIEW" : "APPROVED_FOR_PAYMENT",
     lines,
-    tolerance,
     totals: {
       poSubtotalCents,
       poTotalCents,
@@ -439,10 +415,9 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
       supportedTotalCents,
       netVarianceCents: invoiceTotalCents - supportedTotalCents,
       exposureCents: sumCents(all.map((d) => Math.max(0, d.amountCents))),
-      heldCents: sumCents(all.filter((d) => !d.withinTolerance).map((d) => Math.abs(d.amountCents))),
     },
     flaggedLineCount,
-    discrepancyLineCount: lines.filter((l) => l.discrepancies.length > 0).length,
+    matchedLineCount: lines.length - flaggedLineCount,
     countsByType,
     expectedTaxRate: rate,
   };

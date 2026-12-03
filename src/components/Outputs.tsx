@@ -10,7 +10,7 @@ export function DisputeEmail({ result, po, invoice }: { result: DiscrepancyResul
   const email = disputeEmail(result, po, invoice);
   return (
     <section className="card flex flex-col" aria-labelledby="email-title">
-      <SectionTitle icon={<Mail className="size-4" />} title="Vendor Dispute Email" hint="Auto-drafted from over-tolerance findings only">
+      <SectionTitle icon={<Mail className="size-4" />} title="Vendor Dispute Email" hint="Auto-drafted from every flagged finding">
         {email && <CopyButton primary label="Copy Email" getText={() => `Subject: ${email.subject}\n\n${email.body}`} />}
       </SectionTitle>
       <h3 id="email-title" className="sr-only">
@@ -29,7 +29,7 @@ export function DisputeEmail({ result, po, invoice }: { result: DiscrepancyResul
           <CheckCircle2 className="size-8 text-emerald-600" aria-hidden />
           <p className="mt-2 text-sm font-semibold text-emerald-900">No dispute needed</p>
           <p className="mt-1 max-w-sm text-xs text-emerald-800">
-            Every line is matched or within tolerance. Route the invoice for payment approval under standard terms.
+            Every line matches the PO exactly. Route the invoice for payment approval under standard terms.
           </p>
         </div>
       )}
@@ -52,7 +52,7 @@ export function AccountingExport({ result, po, invoice }: { result: DiscrepancyR
           ["Invoice as billed", formatUsd(t.invoiceTotalCents)],
           ["Supported by PO", formatUsd(t.supportedTotalCents)],
           ["Overbilling exposure", formatUsd(t.exposureCents)],
-          ["Held over tolerance", formatUsd(t.heldCents)],
+          ["Net variance (Inv − PO)", formatUsd(t.invoiceTotalCents - t.poTotalCents, { signed: true })],
         ].map(([k, v]) => (
           <div key={k} className="rounded-lg bg-slate-50 px-3 py-2">
             <dt className="text-slate-500">{k}</dt>
