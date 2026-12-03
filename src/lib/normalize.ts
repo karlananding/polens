@@ -15,7 +15,7 @@ const ALIASES: Record<Field, string[]> = {
   received: ["qty received", "received", "received qty", "recd", "recd qty", "qty recd", "rcvd", "qty rcvd", "receipt qty", "quantity received"],
   total: ["total", "line total", "amount", "extended", "ext price", "extended price", "ext amount", "extended amount", "line amount", "net amount", "total price", "ext", "line value"],
   unitPrice: ["unit price", "price", "unit cost", "rate", "cost", "price each", "unit amount", "price ea", "unit rate", "net price"],
-  qty: ["qty", "quantity", "qty ordered", "ordered", "order qty", "qty billed", "billed qty", "qty shipped", "shipped", "units", "qty invoiced", "invoiced qty", "quantity ordered", "quantity billed", "ord qty"],
+  qty: ["qty", "quantity", "qty ordered", "ordered", "order qty", "qty billed", "billed qty", "qty shipped", "shipped", "units", "qty invoiced", "invoiced qty", "billed units", "units billed", "units shipped", "quantity ordered", "quantity billed", "ord qty"],
   sku: ["sku", "item", "item no", "item number", "item code", "part", "part no", "part number", "product code", "catalog", "catalog no", "vendor item", "material", "item id", "product id", "code", "model"],
   description: ["description", "desc", "item description", "product", "product name", "details", "item name", "name", "product description", "line description"],
   type: ["type", "line type", "category", "charge type", "kind"],
@@ -59,7 +59,8 @@ export function parseNumber(v: Cell): number | null {
   return Number.isFinite(n) ? (negative ? -n : n) : null;
 }
 
-const SUMMARY_RE = /^(sub[\s-]?total|subtotal|grand total|total|invoice total|po total|order total|total due|amount due|balance( due)?|net total|merchandise total)\b/i;
+const SUMMARY_RE =
+  /^((merchandise|product|goods|line|item|taxable)\s+)?(sub[\s-]?total|subtotal|grand total|total|invoice total|po total|order total|total due|amount due|balance( due)?|net total|merchandise total)\b/i;
 const TAX_RE = /\b(sales\s*tax|tax|vat|gst|hst|use tax)\b/i;
 const FEE_RE = /\b(freight|shipping|delivery|fuel|surcharge|handling|s\s*&\s*h|restock|restocking|expedite|expedited|rush|pallet fee|liftgate|hazmat|service fee|processing fee|small order fee|fee)\b/i;
 
@@ -75,11 +76,36 @@ function parseRate(text: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-const META: { key: "documentNumber" | "vendor" | "date"; re: RegExp }[] = [
-  { key: "documentNumber", re: /^(po|p o|purchase order|invoice|inv|bill|document|order)\s*(no|number|num|id)?$/ },
-  { key: "vendor", re: /^(vendor|supplier|seller|sold by|remit to|from|vendor name|supplier name)$/ },
-  { key: "date", re: /^(date|po date|invoice date|order date|issue date|bill date)$/ },
-];
+type MetaKey = "documentNumber" | "vendor" | "date";
+const NUM_SUFFIX = String.raw`(\s(no|number|num|id))?$`;
+/** Ordered by priority: a document's own number beats a cross-reference. */
+const META: Record<DocumentKind, { key: MetaKey; re: RegExp; rank: number }[]> = {
+  PO: [
+    { key: "documentNumber", re: new RegExp(`^(po|p o|purchase order|order)${NUM_SUFFIX}`), rank: 0 },
+    { key: "documentNumber", re: new RegExp(`^(document)${NUM_SUFFIX}`), rank: 1 },
+    { key: "date", re: /^(po date|order date|date|issue date)$/, rank: 0 },
+  ],
+  INVOICE: [
+    { key: "documentNumber", re: new RegExp(`^(.*\\s)?(invoice|inv|bill)${NUM_SUFFIX}`), rank: 0 },
+    { key: "documentNumber", re: new RegExp(`^(document)${NUM_SUFFIX}`), rank: 1 },
+    { key: "date", re: /^(invoice date|bill date|date|issue date)$/, rank: 0 },
+    { key: "date", re: /^(ship date|shipped|delivery date)$/, rank: 1 },
+  ],
+};
+const VENDOR_RE = /^(vendor|supplier|seller|sold by|remit to|from|vendor name|supplier name)$/;
+const COMPANY_RE = /\b(co|company|inc|incorporated|llc|ltd|corp|corporation|supply|industries|group|distributors?)\b\.?/i;
+
+/** "Key, Value" cells, or "Key: Value | Key: Value" packed into one cell. */
+function metaPairs(row: Cell[]): [label: string, value: string][] {
+  const cells = row.map(cellText).filter(Boolean);
+  if (cells.length >= 2 && !cells[0].includes(":")) return [[normHeader(cells[0]), cells[1]]];
+  return cells.flatMap((c) =>
+    c.split("|").flatMap((part): [string, string][] => {
+      const m = part.match(/^\s*([^:]{1,40}):\s*(.+?)\s*$/);
+      return m ? [[normHeader(m[1]), m[2]]] : [];
+    }),
+  );
+}
 
 export interface TableParseResult {
   doc: DocumentData;
@@ -123,13 +149,31 @@ export function parseTable(rows: Cell[][], kind: DocumentKind, source: DocumentS
     );
   }
 
-  const meta: Partial<Record<"documentNumber" | "vendor" | "date", string>> = {};
+  const meta: Partial<Record<MetaKey, string>> = {};
+  const metaRank: Partial<Record<MetaKey, number>> = {};
+  let letterhead = "";
+  let seenText = false;
   for (const r of clean.slice(0, headerRow)) {
-    const label = normHeader(r[0]);
-    const value = r.slice(1).find((c) => c !== "" && c !== null && c !== undefined);
-    if (value === undefined) continue;
-    for (const m of META) if (!meta[m.key] && m.re.test(label)) meta[m.key] = cellText(value);
+    const pairs = metaPairs(r);
+    for (const [label, value] of pairs) {
+      if (!meta.vendor && VENDOR_RE.test(label)) meta.vendor = value;
+      for (const m of META[kind]) {
+        if (m.re.test(label) && (metaRank[m.key] === undefined || m.rank < metaRank[m.key]!)) {
+          meta[m.key] = value;
+          metaRank[m.key] = m.rank;
+        }
+      }
+    }
+    // A lone company name at the top of the sheet is the vendor's letterhead.
+    const texts = r.map(cellText).filter(Boolean);
+    // A lone company name heading the sheet (or anything company-like above the table).
+    const isFirstText = !seenText && texts.length > 0;
+    if (texts.length) seenText = true;
+    if (!pairs.length && !letterhead && texts.length === 1 && texts[0].length <= 80 && (COMPANY_RE.test(texts[0]) || (isFirstText && !/\d/.test(texts[0])))) {
+      letterhead = texts[0];
+    }
   }
+  meta.vendor ??= letterhead || undefined;
 
   const mapped: Partial<Record<Field, string>> = {};
   columns.forEach((f, i) => {

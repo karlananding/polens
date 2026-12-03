@@ -3,9 +3,54 @@ import { describe, expect, it } from "vitest";
 import { toCsv } from "./csv";
 import * as XLSX from "xlsx";
 import { fromExtracted, parseNumber, parseTable, type Cell } from "./normalize";
-import { disputeEmail, documentToRows } from "./outputs";
+import { disputeEmail } from "./outputs";
 import { reconcile } from "./reconcile";
+import { altInvoiceRows, buildAltInvoiceXlsx, buildInvoicePdf, poErpRows, readSampleTag } from "./sample-files";
 import { SCENARIOS } from "./scenarios";
+
+/** Write rows to a real .xlsx and read them back the way the browser does. */
+function xlsxRoundTrip(rows: unknown[][]): Cell[][] {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), "Sheet1");
+  const read = XLSX.read(XLSX.write(wb, { type: "array", bookType: "xlsx" }), { type: "array", cellDates: true, dense: true });
+  return XLSX.utils.sheet_to_json<Cell[]>(read.Sheets[read.SheetNames[0]], { header: 1, defval: "", raw: true, blankrows: true });
+}
+
+describe("sample files", () => {
+  const A = SCENARIOS[0];
+
+  it("PO CSV uses the ERP column order exactly", () => {
+    const header = poErpRows(A.po).find((r) => r[0] === "Line_No");
+    expect(header).toEqual(["Line_No", "Item_SKU", "Product_Description", "Order_Qty", "Unit_Cost", "Line_Total"]);
+  });
+
+  it("alt invoice puts the header on row 5 with reordered columns", () => {
+    const rows = altInvoiceRows(A.invoice, A.po.documentNumber);
+    expect(rows[4]).toEqual(["Amount", "Qty_Shipped", "Item_Name", "Part_Code", "Price_Each"]);
+    const parsed = parseTable(xlsxRoundTrip(rows), "INVOICE", "xlsx");
+    expect(parsed.headerRow).toBe(4);
+    expect(parsed.doc.documentNumber).toBe("APX-INV-30418");
+    expect(parsed.doc.fees).toMatchObject([{ label: "Fuel & Freight Surcharge", type: "FUEL_SURCHARGE", amount: 45 }]);
+  });
+
+  it("builds a styled, currency-formatted .xlsx blob", async () => {
+    const blob = await buildAltInvoiceXlsx(A.invoice, A.po.documentNumber);
+    const wb = XLSX.read(new Uint8Array(await blob.arrayBuffer()), { type: "array" });
+    expect(wb.SheetNames).toEqual(["Packing Slip"]);
+  });
+
+  it("generates a text-based vendor PDF carrying the sample tag", async () => {
+    const bytes = new Uint8Array(await buildInvoicePdf(A.invoice, A.po.documentNumber, "A"));
+    // PDF string literals escape parentheses, e.g. (Rate \(\$\)) Tj
+    const text = new TextDecoder("latin1").decode(bytes).replace(/\\([()\\])/g, "$1");
+    expect(text.startsWith("%PDF-")).toBe(true);
+    for (const s of ["Description of Goods", "Catalog #", "Billed Units", "Rate ($)", "Extended Amount", "Pro Widget - Black", "Fuel & Freight Surcharge", "Net 30", "BILL TO", "SHIP TO"]) {
+      expect(text).toContain(s);
+    }
+    expect(readSampleTag(bytes)).toEqual({ scenarioId: "A", kind: "INVOICE" });
+    expect(readSampleTag(new TextEncoder().encode("%PDF-1.4 nothing here"))).toBeNull();
+  });
+});
 
 describe("parseNumber", () => {
   it.each([
@@ -20,11 +65,16 @@ describe("parseNumber", () => {
 });
 
 describe("parseTable", () => {
-  it("round-trips every sample scenario through CSV with identical reconciliation", () => {
+  it("round-trips every scenario: ERP CSV PO + reordered alt XLSX invoice reconcile identically", () => {
     for (const s of SCENARIOS) {
-      const parse = (doc: typeof s.po) => parseTable(Papa.parse<string[]>(toCsv(documentToRows(doc))).data, doc.kind, "csv").doc;
-      const po = parse(s.po);
-      const inv = parse(s.invoice);
+      const po = parseTable(Papa.parse<string[]>(toCsv(poErpRows(s.po))).data, "PO", "csv").doc;
+      const inv = parseTable(xlsxRoundTrip(altInvoiceRows(s.invoice, s.po.documentNumber)), "INVOICE", "xlsx").doc;
+      expect(inv.vendor).toBe(s.invoice.vendor);
+      expect(inv.date).toBe(s.invoice.date);
+      expect(inv.lineItems.map((l) => [l.sku, l.description, l.qty, l.unitPrice])).toEqual(
+        s.invoice.lineItems.map((l) => [l.sku, l.description, l.qty, l.unitPrice]),
+      );
+      expect(inv.warnings).toEqual([]);
       expect(po.documentNumber).toBe(s.po.documentNumber);
       expect(inv.documentNumber).toBe(s.invoice.documentNumber);
       expect(po.vendor).toBe(s.po.vendor);
@@ -80,7 +130,7 @@ describe("parseTable", () => {
 
   it("reads an .xlsx workbook the same way the browser does", () => {
     const s = SCENARIOS[1];
-    const ws = XLSX.utils.aoa_to_sheet(documentToRows(s.po).map((r) => r.map((c) => (typeof c === "string" && /^\d+\.\d+$/.test(c) ? Number(c) : (c ?? "")))));
+    const ws = XLSX.utils.aoa_to_sheet(poErpRows(s.po).map((r) => r.map((c) => (typeof c === "string" && /^\d+\.\d+$/.test(c) ? Number(c) : (c ?? "")))));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Cover sheet"]]), "Cover");
     XLSX.utils.book_append_sheet(wb, ws, "PO");
@@ -122,12 +172,12 @@ describe("disputeEmail", () => {
     const s = SCENARIOS[0];
     const r = reconcile(s.po, s.invoice, { mode: "amount", value: 20 });
     const email = disputeEmail(r, s.po, s.invoice)!;
-    expect(email.body).toContain("Fuel Surcharge");
-    expect(email.body).not.toContain("TNRCF258X");
+    expect(email.body).toContain("Fuel & Freight Surcharge");
+    expect(email.body).not.toContain("DRV-IMP20V");
     expect(email.subject).toContain("$45.00");
     const strict = disputeEmail(reconcile(s.po, s.invoice), s.po, s.invoice)!;
     expect(strict.subject).toContain("$66.65"); // $20 + $45 + 8.25% tax on the $20
-    expect(strict.body).toContain("Undisputed balance: $7,284.65");
+    expect(strict.body).toContain("Undisputed balance: $4,166.11");
     expect(disputeEmail(reconcile(SCENARIOS[2].po, SCENARIOS[2].invoice), SCENARIOS[2].po, SCENARIOS[2].invoice)).toBeNull();
   });
 });

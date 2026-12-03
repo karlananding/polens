@@ -30,7 +30,10 @@ export function toTsv(rows: OutCell[][]): string {
 
 export function downloadText(filename: string, text: string, mime = "text/csv;charset=utf-8") {
   // BOM so Excel opens UTF-8 CSVs (em dashes, ×) correctly.
-  const blob = new Blob(["﻿", text], { type: mime });
+  downloadBlob(filename, new Blob(["﻿", text], { type: mime }));
+}
+
+export function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

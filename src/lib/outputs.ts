@@ -1,48 +1,14 @@
 /**
- * Workflow outputs built from a reconciliation result: sample source files,
- * the accounting export, and the vendor dispute email. Pure functions only.
+ * Workflow outputs built from a reconciliation result: the accounting export
+ * and the vendor dispute email. Pure functions only. (Sample source files live
+ * in sample-files.ts.)
  */
 
 import type { OutCell } from "./csv";
-import { DISCREPANCY_LABELS, extendCents, formatCents } from "./reconcile";
+import { DISCREPANCY_LABELS, formatCents } from "./reconcile";
 import type { DiscrepancyResult, DocumentData, LineStatus, ReconciledLine } from "./types";
 
 const dollars = (cents: number) => (cents / 100).toFixed(2);
-
-// ---------------------------------------------------------------------------
-// Sample source documents (what a buyer's ERP / vendor portal would export)
-// ---------------------------------------------------------------------------
-export function documentToRows(doc: DocumentData): OutCell[][] {
-  const isPo = doc.kind === "PO";
-  const rows: OutCell[][] = [
-    [isPo ? "Purchase Order" : "Invoice #", doc.documentNumber],
-    ["Vendor", doc.vendor],
-    [isPo ? "PO Date" : "Invoice Date", doc.date],
-    ["Note", "Fictional sample data for the PO Lens portfolio demo"],
-    [],
-    isPo
-      ? ["SKU", "Description", "Qty Ordered", "Qty Received", "Unit Price", "Line Total"]
-      : ["Item #", "Description", "Qty Billed", "Unit Price", "Extended Price"],
-  ];
-  let merch = 0;
-  for (const l of doc.lineItems) {
-    const total = extendCents(l.qty, l.unitPrice);
-    merch += total;
-    rows.push(
-      isPo
-        ? [l.sku, l.description, l.qty, l.receivedQty ?? "", l.unitPrice.toFixed(2), dollars(total)]
-        : [l.sku, l.description, l.qty, l.unitPrice.toFixed(2), dollars(total)],
-    );
-  }
-  const pad = isPo ? ["", "", "", ""] : ["", "", ""];
-  const fees = doc.fees.reduce((s, f) => s + Math.round(f.amount * 100), 0);
-  const tax = Math.round(doc.tax * 100);
-  rows.push(["", "Subtotal", ...pad.slice(1), dollars(merch)]);
-  for (const f of doc.fees) rows.push(["", f.label, ...pad.slice(1), f.amount.toFixed(2)]);
-  rows.push(["", doc.taxRate !== undefined ? `Sales Tax (${doc.taxRate}%)` : "Sales Tax", ...pad.slice(1), dollars(tax)]);
-  rows.push(["", "Total", ...pad.slice(1), dollars(merch + fees + tax)]);
-  return rows;
-}
 
 // ---------------------------------------------------------------------------
 // Accounting export

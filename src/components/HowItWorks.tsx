@@ -12,7 +12,7 @@ const STEPS = [
   {
     icon: GitCompareArrows,
     title: "2. Normalize & match",
-    body: "Column names like “Item #”, “Price Each” or “Ext. Amount” are mapped to one schema. Freight, fuel surcharges and tax rows are separated from merchandise. Invoice lines are paired to PO lines using normalized SKUs (HP-CF258X ≈ HPCF258X) blended with description token similarity, assigned one-to-one from most to least confident.",
+    body: "Column names like “Item #”, “Price Each” or “Ext. Amount” are mapped to one schema. Freight, fuel surcharges and tax rows are separated from merchandise. Invoice lines are paired to PO lines using normalized SKUs (DRV-IMP-20V ≈ DRV-IMP20V) blended with description token similarity, assigned one-to-one from most to least confident.",
   },
   {
     icon: Calculator,

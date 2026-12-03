@@ -9,7 +9,8 @@
 
 export type DocumentKind = "PO" | "INVOICE";
 
-export type DocumentSource = "sample" | "csv" | "xlsx" | "pdf" | "text";
+/** "pdf-sample": AI unavailable, so a PO Lens sample PDF was recognized by its embedded tag. */
+export type DocumentSource = "sample" | "csv" | "xlsx" | "pdf" | "pdf-sample" | "text";
 
 export interface LineItem {
   id: string;

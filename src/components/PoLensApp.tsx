@@ -16,8 +16,6 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
-import { downloadText, toCsv } from "@/lib/csv";
-import { documentToRows } from "@/lib/outputs";
 import { isAiFile, parseDocumentFile } from "@/lib/parse-file";
 import { DISCREPANCY_LABELS, reconcile } from "@/lib/reconcile";
 import { DEFAULT_SCENARIO, getScenario, SCENARIOS, type ScenarioId } from "@/lib/scenarios";
@@ -25,6 +23,7 @@ import type { DiscrepancyType, DocumentData, DocumentKind, Tolerance, ToleranceM
 import { Dropzone, type DropState } from "./Dropzone";
 import { HowItWorks } from "./HowItWorks";
 import { LineTable } from "./LineTable";
+import { SampleFiles } from "./SampleFiles";
 import { AccountingExport, DisputeEmail } from "./Outputs";
 import { cx, formatUsd } from "./ui";
 
@@ -67,7 +66,7 @@ export function PoLensApp() {
       if (kind === "PO") setPo(doc);
       else setInvoice(doc);
       setScenarioId(null);
-      if (ai) setAiSeconds((Date.now() - startedAt) / 1000);
+      if (ai && doc.source !== "pdf-sample") setAiSeconds((Date.now() - startedAt) / 1000);
       setDrop((d) => ({ ...d, [kind]: { busy: false, ai: false } }));
     } catch (err) {
       setDrop((d) => ({ ...d, [kind]: { busy: false, ai: false, error: err instanceof Error ? err.message : String(err) } }));
@@ -82,12 +81,6 @@ export function PoLensApp() {
     setAiSeconds(null);
     setTolerance({ mode: "amount", value: 0 });
     setDrop({ PO: { busy: false, ai: false }, INVOICE: { busy: false, ai: false } });
-  };
-
-  const sampleFor = getScenario(scenarioId ?? DEFAULT_SCENARIO);
-  const downloadSample = (kind: DocumentKind) => {
-    const doc = kind === "PO" ? sampleFor.po : sampleFor.invoice;
-    downloadText(`sample_${kind === "PO" ? "po" : "invoice"}_${doc.documentNumber}.csv`, toCsv(documentToRows(doc)));
   };
 
   const range = TOLERANCE_RANGE[tolerance.mode];
@@ -143,16 +136,10 @@ export function PoLensApp() {
               </h2>
               <p className="text-xs text-slate-500">Fictional U.S. B2B orders. No upload or API key needed. Results recalculate instantly.</p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn-secondary text-xs" onClick={() => downloadSample("PO")}>
-                <Download className="size-3.5" aria-hidden />
-                Download Sample PO (.csv)
-              </button>
-              <button type="button" className="btn-secondary text-xs" onClick={() => downloadSample("INVOICE")}>
-                <Download className="size-3.5" aria-hidden />
-                Download Sample Invoice (.csv)
-              </button>
-            </div>
+            <a href="#docs-title" className="btn-secondary text-xs">
+              <Download className="size-3.5" aria-hidden />
+              Sample files: CSV · PDF · XLSX
+            </a>
           </div>
           <div className="grid gap-3 md:grid-cols-3" role="radiogroup" aria-label="Demo scenario">
             {SCENARIOS.map((s) => {
@@ -196,7 +183,7 @@ export function PoLensApp() {
         <section aria-labelledby="docs-title" className="card">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 id="docs-title" className="text-sm font-semibold text-slate-900">
+              <h2 id="docs-title" className="scroll-mt-40 text-sm font-semibold text-slate-900">
                 Documents {scenarioId ? <span className="font-normal text-slate-500">· Scenario {scenarioId} loaded</span> : po || invoice ? <span className="font-normal text-slate-500">· Custom</span> : null}
               </h2>
               <p className="text-xs text-slate-500">Upload your own PO and vendor invoice to replace either side. CSV/XLSX stay in your browser.</p>
@@ -206,6 +193,7 @@ export function PoLensApp() {
               Reset
             </button>
           </div>
+          <SampleFiles />
           <div className="grid gap-4 md:grid-cols-2">
             <Dropzone kind="PO" doc={po} state={drop.PO} onFile={(f) => handleFile("PO", f)} />
             <Dropzone kind="INVOICE" doc={invoice} state={drop.INVOICE} onFile={(f) => handleFile("INVOICE", f)} />

@@ -96,6 +96,8 @@ export function expectedTaxRate(po: DocumentData): number | null {
 /** Fees match first on type, then on a reworded label ("Freight" ≈ "Freight & Delivery"). */
 function feeSimilarity(po: Fee, inv: Fee): number {
   if (po.type === inv.type && po.type !== "OTHER") return 1;
+  // An approved freight line never covers a fuel surcharge (or vice versa).
+  if (po.type !== "OTHER" && inv.type !== "OTHER") return 0;
   return descriptionSimilarity(po.label, inv.label);
 }
 

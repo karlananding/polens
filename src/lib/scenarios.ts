@@ -45,44 +45,45 @@ function doc(base: Omit<DocumentData, "tax" | "source">, ratePct: number): Docum
 }
 
 // ---------------------------------------------------------------------------
-// Scenario A: hidden fuel surcharge + a $2 unit price creep on toner
+// Scenario A: unapproved fuel & freight surcharge + a $2 unit price creep.
+// This is also the downloadable sample set (ERP CSV PO, vendor PDF invoice,
+// alt XLSX invoice), so the vendor side deliberately rewords descriptions
+// and reformats one catalog number.
 // ---------------------------------------------------------------------------
 const A_RATE = 8.25;
 const aPo = doc(
   {
     kind: "PO",
     documentNumber: "PO-2026-1147",
-    vendor: "Keystone Office & Facility Supply",
+    vendor: "Apex Industrial Supply Co.",
     date: "2026-11-02",
     taxRate: A_RATE,
     lineItems: items("a-po-", [
-      ["TNR-CF258X", "High-Yield Black Toner Cartridge (58X)", 10, 189.0, 10],
-      ["PPR-8511-CS", "Copy Paper 8.5x11, 20lb, 10 Reams/Case", 40, 54.99, 40],
-      ["CHR-ERG-200", "Ergonomic Mesh Task Chair, Adjustable Arms", 6, 249.0, 6],
-      ["LBL-30UP-3K", "Address Labels 1 x 2-5/8in, 3,000 ct", 15, 27.49, 15],
-      ["SAN-WIPE-6", "Disinfecting Wipes, 6 Canisters", 20, 32.75, 20],
+      ["APX-WP-100BK", "Widget Pro - Blk", 50, 12.4],
+      ["DRV-IMP-20V", "Cordless Impact Driver Kit, 20V", 10, 189.0],
+      ["GLV-NIT-L", "Nitrile Work Gloves, Large, 100/Box", 40, 18.75],
+      ["SAF-GLS-CLR", "Safety Glasses, Clear Anti-Fog", 60, 6.25],
+      ["TAPE-DUCT-2", "Duct Tape 2in x 60yd, Silver", 24, 8.9],
     ]),
-    fees: fees("a-po-", [["Freight", "FREIGHT", 85.0]]),
+    // Freight terms: FOB Destination, prepaid & included. No freight is approved.
+    fees: [],
   },
   A_RATE,
 );
 const aInv = doc(
   {
     kind: "INVOICE",
-    documentNumber: "INV-88412",
-    vendor: "Keystone Office & Facility Supply",
+    documentNumber: "APX-INV-30418",
+    vendor: "Apex Industrial Supply Co.",
     date: "2026-11-14",
     lineItems: items("a-inv-", [
-      ["TNRCF258X", "Toner Cartridge 58X Black, High Yield", 10, 191.0],
-      ["PPR-8511-CS", "8.5 x 11 Copy Paper 20lb, Case of 10 Reams", 40, 54.99],
-      ["CHR-ERG-200", "Mesh Task Chair - Ergonomic w/ Adjustable Arms", 6, 249.0],
-      ["LBL-30UP-3K", "Address Labels, 1x2-5/8, 3000/Box", 15, 27.49],
-      ["SAN-WIPE-6", "Disinfecting Wipes Canister, 6-Pack", 20, 32.75],
+      ["APX-WP-100BK", "Pro Widget - Black", 50, 12.4],
+      ["DRV-IMP20V", "20V Impact Driver Kit (Cordless)", 10, 191.0],
+      ["GLV-NIT-L", "Nitrile Gloves - Lg (100 ct)", 40, 18.75],
+      ["SAF-GLS-CLR", "Anti-Fog Safety Glasses - Clr", 60, 6.25],
+      ["TAPE-DUCT-2", "Duct Tape 2\" x 60 yd Slvr", 24, 8.9],
     ]),
-    fees: fees("a-inv-", [
-      ["Freight", "FREIGHT", 85.0],
-      ["Fuel Surcharge", "FUEL_SURCHARGE", 45.0],
-    ]),
+    fees: fees("a-inv-", [["Fuel & Freight Surcharge", "FUEL_SURCHARGE", 45.0]]),
   },
   A_RATE,
 );
@@ -167,7 +168,7 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "A",
     title: "Hidden Freight & Unit Price Hike",
-    tagline: "$2/unit toner creep plus an unapproved $45 fuel surcharge",
+    tagline: "$2/unit creep on impact drivers plus an unapproved $45 fuel & freight surcharge",
     expected: "Hold for review",
     po: aPo,
     invoice: aInv,
