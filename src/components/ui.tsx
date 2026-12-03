@@ -89,14 +89,33 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
   );
 }
 
-export function SectionTitle({ icon, title, hint, children }: { icon: ReactNode; title: string; hint?: string; children?: ReactNode }) {
+export function SectionTitle({
+  icon,
+  title,
+  hint,
+  id,
+  badge,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  hint?: string;
+  id?: string;
+  badge?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-2.5">
-        <span className="grid size-7 place-items-center rounded-lg bg-indigo-50 text-indigo-600 ring-1 ring-indigo-100">{icon}</span>
-        <div>
-          <h2 className="text-sm font-semibold tracking-tight text-slate-900">{title}</h2>
-          {hint && <p className="text-xs text-slate-500">{hint}</p>}
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex min-w-0 items-start gap-3 sm:items-center">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-indigo-50 text-indigo-600 ring-1 ring-indigo-100 [&>svg]:size-5">{icon}</span>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h2 id={id} className="scroll-mt-40 text-xl font-bold tracking-tight text-slate-900 md:text-2xl">
+              {title}
+            </h2>
+            {badge}
+          </div>
+          {hint && <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">{hint}</p>}
         </div>
       </div>
       {children}

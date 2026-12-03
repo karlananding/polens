@@ -4,8 +4,13 @@ import {
   AlertOctagon,
   ArrowLeft,
   BadgeCheck,
+  ChevronRight,
   Download,
+  FileSearch,
   FileWarning,
+  FolderOpen,
+  Mail,
+  Upload,
   HelpCircle,
   ListChecks,
   PlayCircle,
@@ -27,7 +32,50 @@ import { LineTable } from "./LineTable";
 import { SampleFiles } from "./SampleFiles";
 import { AccountingExport, DisputeEmail } from "./Outputs";
 import { TermsOfService } from "./TermsOfService";
-import { BrandMark, cx, formatUsd } from "./ui";
+import { BrandMark, cx, formatUsd, SectionTitle } from "./ui";
+
+const WORKFLOW = [
+  { icon: Upload, label: "Upload PO & Invoice", codes: [".csv", ".xlsx"] },
+  { icon: FileSearch, label: "Auto-Audit Line Items", codes: ["QTY", "PRICE", "AMT"] },
+  { icon: Mail, label: "Instant Approval or Vendor Dispute Email", codes: [] },
+] as const;
+
+/** At-a-glance value proposition: the three stages of the tool, in order. */
+function WorkflowSummary() {
+  return (
+    <section aria-label="How PO Lens works" className="rounded-2xl bg-white px-4 py-4 shadow-sm ring-1 ring-slate-200 sm:px-5">
+      <ol className="flex flex-col gap-2 md:flex-row md:items-center md:gap-0">
+        {WORKFLOW.map(({ icon: Icon, label, codes }, i) => (
+          <li key={label} className="flex items-center md:flex-1">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-emerald-50 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                {i + 1}
+              </span>
+              <Icon className="size-4 shrink-0 text-slate-400" aria-hidden />
+              <span className="min-w-0 text-sm font-semibold leading-snug text-slate-900">
+                {label}
+                {codes.length > 0 && (
+                  <span className="ml-1.5 inline-flex flex-wrap gap-1 align-middle">
+                    {codes.map((c) => (
+                      <code key={c} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">
+                        {c}
+                      </code>
+                    ))}
+                  </span>
+                )}
+              </span>
+            </div>
+            {i < WORKFLOW.length - 1 && <ChevronRight className="mx-3 hidden size-4 shrink-0 text-slate-300 md:block" aria-hidden />}
+          </li>
+        ))}
+      </ol>
+      <p className="mt-3 border-t border-slate-100 pt-3 text-xs leading-relaxed text-slate-500 sm:text-sm">
+        Upload your Purchase Order and Vendor Invoice to automatically reconcile quantities, unit prices, and totals—flagging discrepancies or
+        preparing a ready-to-send vendor email in seconds.
+      </p>
+    </section>
+  );
+}
 
 const initial = getScenario(DEFAULT_SCENARIO);
 
@@ -119,6 +167,8 @@ export function PoLensApp() {
       </header>
 
       <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6">
+        <WorkflowSummary />
+
         {/* Demo scenarios */}
         <section aria-labelledby="scenarios-title">
           <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
@@ -172,18 +222,24 @@ export function PoLensApp() {
 
         {/* Uploads */}
         <section aria-labelledby="docs-title" className="card">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 id="docs-title" className="scroll-mt-40 text-sm font-semibold text-slate-900">
-                Documents {scenarioId ? <span className="font-normal text-slate-500">· {SCENARIOS.find((s) => s.id === scenarioId)?.title} demo loaded</span> : po || invoice ? <span className="font-normal text-slate-500">· Custom</span> : null}
-              </h2>
-              <p className="text-xs text-slate-500">Upload your own PO and vendor invoice to replace either side. CSV/XLSX stay in your browser.</p>
-            </div>
+          <SectionTitle
+            id="docs-title"
+            icon={<FolderOpen aria-hidden />}
+            title="Documents"
+            hint="Upload your own PO and vendor invoice to replace either side. CSV/XLSX stay in your browser."
+            badge={
+              scenarioId || po || invoice ? (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
+                  {scenarioId ? `${SCENARIOS.find((s) => s.id === scenarioId)?.title} demo loaded` : "Custom"}
+                </span>
+              ) : null
+            }
+          >
             <button type="button" className="btn-ghost text-xs" onClick={reset} disabled={busy || (!po && !invoice)}>
               <RotateCcw className="size-3.5" aria-hidden />
               Reset
             </button>
-          </div>
+          </SectionTitle>
           <SampleFiles />
           <div className="grid gap-4 md:grid-cols-2">
             <Dropzone kind="PO" doc={po} state={drop.PO} onFile={(f) => handleFile("PO", f)} />
