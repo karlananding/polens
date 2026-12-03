@@ -54,7 +54,7 @@ export interface DocumentData {
   warnings?: string[];
 }
 
-export type DiscrepancyType = "PRICE_VARIANCE" | "QTY_OVERBILLED" | "UNORDERED_FEE" | "TAX_MISMATCH";
+export type DiscrepancyType = "PRICE_VARIANCE" | "QTY_OVERBILLED" | "QTY_SHORT" | "UNORDERED_FEE" | "TAX_MISMATCH";
 
 export interface Discrepancy {
   type: DiscrepancyType;
@@ -63,6 +63,8 @@ export interface Discrepancy {
   detail: string;
   /** True when the amount is at or under the configured tolerance. */
   withinTolerance: boolean;
+  /** Needs review but never blocks payment (e.g. billed fewer units than ordered). */
+  informational?: boolean;
 }
 
 export type LineKind = "ITEM" | "FEE" | "TAX";
@@ -73,6 +75,7 @@ export type LineStatus =
   | "MATCHED" // agrees with the PO
   | "FLAGGED" // at least one discrepancy over tolerance
   | "WITHIN_TOLERANCE" // discrepancies exist but all fall inside tolerance
+  | "SHORT_BILLED" // billed fewer units than ordered: review backorder / partial shipment
   | "UNDER_BILLED" // vendor billed less than the PO allows (favorable)
   | "NOT_BILLED"; // on the PO but missing from the invoice
 

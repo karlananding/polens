@@ -13,19 +13,31 @@ const STATUS_STYLE: Record<LineStatus, string> = {
   FLAGGED: "bg-rose-50 text-rose-700 ring-rose-200",
   WITHIN_TOLERANCE: "bg-amber-50 text-amber-800 ring-amber-200",
   MATCHED: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  SHORT_BILLED: "bg-amber-50 text-amber-800 ring-amber-300",
   UNDER_BILLED: "bg-sky-50 text-sky-700 ring-sky-200",
   NOT_BILLED: "bg-slate-100 text-slate-600 ring-slate-200",
+};
+
+const ROW_TINT: Partial<Record<LineStatus, string>> = {
+  FLAGGED: "bg-rose-50/50",
+  SHORT_BILLED: "bg-amber-50/60",
+  WITHIN_TOLERANCE: "bg-amber-50/40",
 };
 
 const TYPE_STYLE: Record<DiscrepancyType, string> = {
   PRICE_VARIANCE: "bg-violet-50 text-violet-700 ring-violet-200",
   QTY_OVERBILLED: "bg-orange-50 text-orange-700 ring-orange-200",
+  QTY_SHORT: "bg-amber-50 text-amber-800 ring-amber-300",
   UNORDERED_FEE: "bg-rose-50 text-rose-700 ring-rose-200",
   TAX_MISMATCH: "bg-cyan-50 text-cyan-800 ring-cyan-200",
 };
 
+/** Only a line that agrees with the PO in every respect counts as matched. */
+function isMatched(l: ReconciledLine) {
+  return l.status === "MATCHED" && l.discrepancies.length === 0 && l.varianceCents === 0;
+}
 function hasIssue(l: ReconciledLine) {
-  return l.discrepancies.length > 0;
+  return !isMatched(l);
 }
 
 function Pill({ className, children, title }: { className: string; children: React.ReactNode; title?: string }) {
@@ -48,14 +60,24 @@ function MatchNote({ line }: { line: ReconciledLine }) {
 
 function QtyCell({ line }: { line: ReconciledLine }) {
   if (line.kind !== "ITEM") return <span className="text-slate-300">—</span>;
+  const delta = line.po && line.invoice ? line.invoice.qty - line.po.qty : 0;
+  const over = line.discrepancies.some((d) => d.type === "QTY_OVERBILLED");
   return (
     <div className="leading-tight">
       <div>
-        <span className="text-slate-500">{line.po ? line.po.qty : "—"}</span>
+        <span className="text-slate-500" title="PO qty">
+          {line.po ? line.po.qty : "—"}
+        </span>
         <span className="mx-1 text-slate-300">→</span>
-        <span className={cx("font-medium", line.discrepancies.some((d) => d.type === "QTY_OVERBILLED") ? "text-rose-700" : "text-slate-900")}>
+        <span className={cx("font-medium", over || delta > 0 ? "text-rose-700" : delta < 0 ? "text-amber-700" : "text-slate-900")} title="Invoice qty">
           {line.invoice ? line.invoice.qty : "—"}
         </span>
+        {delta !== 0 && (
+          <span className={cx("ml-1.5 rounded px-1 py-px text-[10px] font-semibold", delta > 0 ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-800")}>
+            {delta > 0 ? "+" : "−"}
+            {Math.abs(delta)}
+          </span>
+        )}
       </div>
       {line.po?.receivedQty !== undefined && (
         <div className={cx("text-[11px]", line.po.receivedQty < line.po.qty ? "font-medium text-orange-700" : "text-slate-400")}>rcvd {line.po.receivedQty}</div>
@@ -142,7 +164,7 @@ export function LineTable({ result }: { result: DiscrepancyResult }) {
               const sku = l.invoice?.sku || l.po?.sku;
               const skuDiffers = l.po?.sku && l.invoice?.sku && l.po.sku !== l.invoice.sku;
               return (
-                <tr key={l.id} className={cx("border-b border-slate-100 align-top last:border-0", l.status === "FLAGGED" && "bg-rose-50/30")}>
+                <tr key={l.id} className={cx("border-b border-slate-100 align-top last:border-0", ROW_TINT[l.status])}>
                   <td className="py-3 pl-5 pr-3">
                     <Pill className={STATUS_STYLE[l.status]}>{derivedTax ? "Follows lines" : STATUS_LABELS[l.status]}</Pill>
                   </td>
@@ -192,7 +214,11 @@ export function LineTable({ result }: { result: DiscrepancyResult }) {
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Pill className={TYPE_STYLE[d.type]}>{DISCREPANCY_LABELS[d.type]}</Pill>
                               <span className="font-semibold text-slate-800 num">{formatUsd(d.amountCents, { signed: true })}</span>
-                              {d.withinTolerance && <span className="text-[11px] font-medium text-amber-700">within tolerance</span>}
+                              {d.informational ? (
+                                <span className="text-[11px] font-medium text-amber-700">review · doesn&apos;t hold payment</span>
+                              ) : (
+                                d.withinTolerance && <span className="text-[11px] font-medium text-amber-700">within tolerance</span>
+                              )}
                             </div>
                             <div className="mt-0.5 text-slate-500">{d.detail}</div>
                           </li>

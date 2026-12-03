@@ -33,10 +33,62 @@ describe("sample files", () => {
     expect(parsed.doc.fees).toMatchObject([{ label: "Fuel & Freight Surcharge", type: "FUEL_SURCHARGE", amount: 45 }]);
   });
 
-  it("builds a styled, currency-formatted .xlsx blob", async () => {
+  it("builds a currency-formatted .xlsx with live formulas", async () => {
     const blob = await buildAltInvoiceXlsx(A.invoice, A.po.documentNumber);
-    const wb = XLSX.read(new Uint8Array(await blob.arrayBuffer()), { type: "array" });
+    const wb = XLSX.read(new Uint8Array(await blob.arrayBuffer()), { type: "array", cellFormula: true });
     expect(wb.SheetNames).toEqual(["Packing Slip"]);
+    const ws = wb.Sheets["Packing Slip"];
+    expect(ws["A6"].f).toBe("B6*E6");
+    expect(ws["A6"].v).toBe(620);
+    expect(ws["A13"].f).toBe("SUM(A6:A11)");
+    expect(ws["A14"].f).toBe("ROUND(SUM(A6:A10)*0.0825,2)");
+    expect(ws["A14"].v).toBe(319.16);
+  });
+
+  describe("edited quantities (re-uploaded sample XLSX)", () => {
+    /** Simulate editing Qty_Shipped on line 1 (Pro Widget, PO qty 50) and re-uploading. */
+    async function reupload(qty: number | string, recalcAmount = false) {
+      const blob = await buildAltInvoiceXlsx(A.invoice, A.po.documentNumber);
+      const wb = XLSX.read(new Uint8Array(await blob.arrayBuffer()), { type: "array" });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      ws["B6"] = typeof qty === "number" ? { t: "n", v: qty } : { t: "s", v: qty };
+      if (recalcAmount && typeof qty === "number") ws["A6"] = { t: "n", v: qty * 12.4 }; // what Excel's formula would cache
+      const doc = parseTable(xlsxRoundTrip(XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: true, blankrows: true })), "INVOICE", "xlsx").doc;
+      return { doc, line: reconcile(A.po, doc).lines[0] };
+    }
+
+    it("lower qty → SHORT_BILLED with a QTY_SHORT finding", async () => {
+      const { doc, line } = await reupload(45, true);
+      expect(doc.lineItems[0].qty).toBe(45);
+      expect(doc.warnings).toEqual([]);
+      expect([line.po!.qty, line.invoice!.qty]).toEqual([50, 45]);
+      expect(line.status).toBe("SHORT_BILLED");
+      expect(line.discrepancies.map((d) => d.type)).toEqual(["QTY_SHORT"]);
+    });
+
+    it("higher qty → FLAGGED with QTY_OVERBILLED", async () => {
+      const { line } = await reupload(55, true);
+      expect(line.status).toBe("FLAGGED");
+      expect(line.discrepancies.map((d) => d.type)).toEqual(["QTY_OVERBILLED"]);
+    });
+
+    it("qty typed as text or with a unit is still read exactly", async () => {
+      expect((await reupload("45")).doc.lineItems[0].qty).toBe(45);
+      expect((await reupload("45 EA")).doc.lineItems[0].qty).toBe(45);
+      expect((await reupload("1,000")).doc.lineItems[0].qty).toBe(1000);
+    });
+
+    it("stale Amount after a qty edit is called out, qty still wins", async () => {
+      const { doc, line } = await reupload(45);
+      expect(doc.lineItems[0].qty).toBe(45);
+      expect(doc.warnings?.[0]).toMatch(/stated total \$620\.00 ≠ 45 × \$12\.4/);
+      expect(line.status).toBe("SHORT_BILLED");
+    });
+
+    it("an unreadable qty is never silently defaulted", async () => {
+      const { doc } = await reupload("about forty");
+      expect(doc.warnings?.[0]).toMatch(/quantity "about forty" isn't a number; derived 50 from total ÷ unit price\. Please verify/);
+    });
   });
 
   it("generates a text-based vendor PDF carrying the sample tag", async () => {

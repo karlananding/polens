@@ -100,6 +100,23 @@ export async function buildAltInvoiceXlsx(inv: DocumentData, poNumber: string): 
   const XLSX = await import("xlsx");
   const ws = XLSX.utils.aoa_to_sheet(altInvoiceRows(inv, poNumber));
   ws["!cols"] = [{ wch: 11 }, { wch: 12 }, { wch: 36 }, { wch: 14 }, { wch: 11 }];
+
+  // Live formulas (with cached values) so editing a Qty_Shipped or Price_Each in
+  // Excel / Sheets recalculates Amount, Subtotal, Sales Tax and Grand Total.
+  const first = 6; // header is on row 5
+  const lastItem = first + inv.lineItems.length - 1;
+  const lastLine = lastItem + inv.fees.length;
+  const subtotalRow = lastLine + 2; // one blank row
+  const merch = merchCents(inv);
+  const rate = merch > 0 ? Math.round((inv.tax * 100 * 10000) / merch) / 10000 : 0; // e.g. 0.0825
+  const setFormula = (addr: string, f: string) => {
+    const cell = ws[addr] as { f?: string } | undefined;
+    if (cell) cell.f = f;
+  };
+  for (let r = first; r <= lastLine; r++) setFormula(`A${r}`, `B${r}*E${r}`);
+  setFormula(`A${subtotalRow}`, `SUM(A${first}:A${lastLine})`);
+  setFormula(`A${subtotalRow + 1}`, `ROUND(SUM(A${first}:A${lastItem})*${rate},2)`);
+  setFormula(`A${subtotalRow + 2}`, `A${subtotalRow}+A${subtotalRow + 1}`);
   for (const [addr, cell] of Object.entries(ws)) {
     if (addr.startsWith("!")) continue;
     const c = cell as { t?: string; z?: string };

@@ -197,10 +197,11 @@ export function parseTable(rows: Cell[][], kind: DocumentKind, source: DocumentS
     const typeText = cellText(get(r, "type"));
     // Label for fee/tax/total rows may sit in any text column.
     const label = description || sku || r.map(cellText).find((c) => c && parseNumber(c) === null) || "";
-    const qty = parseNumber(get(r, "qty"));
+    const qtyCell = get(r, "qty");
+    const qty = parseQty(qtyCell);
     const unitPrice = parseNumber(get(r, "unitPrice"));
     const total = parseNumber(get(r, "total"));
-    const received = parseNumber(get(r, "received"));
+    const received = parseQty(get(r, "received"));
     const amount = total ?? (unitPrice !== null ? unitPrice * (qty ?? 1) : null);
     const rowNo = headerRow + offset + 2;
 
@@ -217,18 +218,29 @@ export function parseTable(rows: Cell[][], kind: DocumentKind, source: DocumentS
     }
 
     if (qty === null && unitPrice === null && total === null) return;
-    const q = qty ?? (unitPrice !== null && total !== null && unitPrice !== 0 ? round4(total / unitPrice) : 1);
-    const p = unitPrice ?? (total !== null && q ? round4(total / q) : 0);
     if (!sku && !description) {
       warnings.push(`Row ${rowNo}: skipped a priced row with no SKU or description.`);
       return;
     }
+    const ref = sku || description;
+    let q: number;
+    if (qty !== null) {
+      q = qty;
+    } else if (unitPrice !== null && total !== null && unitPrice !== 0) {
+      // Never silent: a missing or unreadable qty is derived and called out for review.
+      q = round4(total / unitPrice);
+      warnings.push(`Row ${rowNo} (${ref}): ${isBlank(qtyCell) ? "no quantity" : `quantity "${cellText(qtyCell)}" isn't a number`}; derived ${q} from total ÷ unit price. Please verify.`);
+    } else {
+      q = 1;
+      warnings.push(`Row ${rowNo} (${ref}): ${isBlank(qtyCell) ? "no quantity" : `quantity "${cellText(qtyCell)}" isn't a number`}; assumed 1. Please verify.`);
+    }
+    const p = unitPrice ?? (total !== null && q ? round4(total / q) : 0);
     const item: LineItem = { id: `l${lineItems.length + 1}`, sku, description, qty: q, unitPrice: p };
     if (received !== null && kind === "PO") item.receivedQty = received;
     if (total !== null) {
       item.statedTotal = total;
       if (Math.abs(Math.round(q * p * 100) - Math.round(total * 100)) > 1) {
-        warnings.push(`Row ${rowNo} (${sku || description}): stated total $${total.toFixed(2)} ≠ ${q} × $${p} — PO Lens uses qty × unit price.`);
+        warnings.push(`Row ${rowNo} (${ref}): stated total $${total.toFixed(2)} ≠ ${q} × $${p}. PO Lens uses qty × unit price (was the qty edited without recalculating the total?).`);
       }
     }
     lineItems.push(item);
@@ -253,6 +265,18 @@ export function parseTable(rows: Cell[][], kind: DocumentKind, source: DocumentS
       warnings,
     },
   };
+}
+
+/** Quantities: plain numbers, "1,000", or with a unit of measure ("45 EA", "12cs"). */
+export function parseQty(v: Cell): number | null {
+  const n = parseNumber(v);
+  if (n !== null || typeof v !== "string") return n;
+  const m = v.trim().match(/^(-?[\d,]*\.?\d+)\s*(ea|each|pcs?|pieces?|units?|cs|cases?|bx|box(es)?|pk|packs?|rolls?|rl|bg|bags?|dz|doz|pr|pairs?|ct|ft|lb|lbs)\.?$/i);
+  return m ? parseNumber(m[1]) : null;
+}
+
+function isBlank(c: Cell) {
+  return c === null || c === undefined || (typeof c === "string" && c.trim() === "");
 }
 
 function cellText(c: Cell): string {

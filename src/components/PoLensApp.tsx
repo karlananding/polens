@@ -310,7 +310,13 @@ function Kpis({ result, aiSeconds }: { result: ReturnType<typeof reconcile>; aiS
   const manualMinutes = Math.max(5, Math.round(3 + reviewLines * 1.5));
   const autoSeconds = aiSeconds !== null ? Math.max(1, Math.ceil(aiSeconds)) : 4;
   const typeCounts = (Object.keys(result.countsByType) as DiscrepancyType[]).filter((k) => result.countsByType[k] > 0);
-  const withinOnly = result.discrepancyLineCount - result.flaggedLineCount;
+  const shortLines = result.lines.filter((l) => l.status === "SHORT_BILLED").length;
+  const withinOnly = result.lines.filter((l) => l.status === "WITHIN_TOLERANCE").length;
+  const notMatched = result.lines.filter((l) => l.kind !== "TAX" && l.status !== "MATCHED").length;
+  const approvedNote = [
+    shortLines > 0 && `${shortLines} short-billed line${shortLines === 1 ? "" : "s"} to confirm (backorder?)`,
+    withinOnly > 0 && `${withinOnly} minor variance${withinOnly === 1 ? "" : "s"} within ${formatTol(result)} tolerance`,
+  ].filter(Boolean);
 
   return (
     <section id="summary" aria-label="Executive summary" className="grid scroll-mt-24 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -322,9 +328,11 @@ function Kpis({ result, aiSeconds }: { result: ReturnType<typeof reconcile>; aiS
         </div>
         <p className="mt-2.5 text-xs text-slate-500">
           {approved
-            ? withinOnly > 0
-              ? `${withinOnly} minor variance${withinOnly === 1 ? "" : "s"} within ${formatTol(result)} tolerance`
-              : "PO, receiving and invoice agree"
+            ? approvedNote.length
+              ? approvedNote.join("; ")
+              : notMatched > 0
+                ? "No overbilling; some lines billed below PO"
+                : "PO, receiving and invoice agree"
             : `${formatUsd(t.heldCents)} exceeds the ${formatTol(result)} tolerance`}
         </p>
       </div>

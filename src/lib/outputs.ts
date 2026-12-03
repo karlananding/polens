@@ -17,7 +17,8 @@ export const STATUS_LABELS: Record<LineStatus, string> = {
   MATCHED: "Matched",
   FLAGGED: "Flagged",
   WITHIN_TOLERANCE: "Within tolerance",
-  UNDER_BILLED: "Under PO price",
+  SHORT_BILLED: "Short-billed",
+  UNDER_BILLED: "Under PO",
   NOT_BILLED: "Not billed",
 };
 
@@ -66,7 +67,7 @@ export function resultToRows(result: DiscrepancyResult, po: DocumentData, invoic
       dollars(l.varianceCents),
       l.discrepancies.map((d) => d.type).join("; "),
       STATUS_LABELS[l.status],
-      l.discrepancies.map((d) => d.detail + (d.withinTolerance ? " (within tolerance)" : "")).join("; "),
+      l.discrepancies.map((d) => d.detail + (d.informational ? " (review; does not hold payment)" : d.withinTolerance ? " (within tolerance)" : "")).join("; "),
     ]);
   }
   const t = result.totals;

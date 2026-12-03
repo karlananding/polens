@@ -130,12 +130,49 @@ describe("reconcile()", () => {
     expect(byType(r.lines, "TAX_MISMATCH")[0].amountCents).toBe(7000);
   });
 
-  it("does not flag favorable pricing or partial invoices", () => {
-    const po = doc({ kind: "PO", lineItems: [{ id: "1", sku: "S", description: "Pens", qty: 10, unitPrice: 2, receivedQty: 10 }] });
-    const inv = doc({ kind: "INVOICE", lineItems: [{ id: "1", sku: "S", description: "Pens", qty: 6, unitPrice: 1.9 }] });
+  it("marks favorable pricing as UNDER_BILLED without holding payment", () => {
+    const po = doc({ kind: "PO", lineItems: [{ id: "1", sku: "S", description: "Pens", qty: 10, unitPrice: 2 }] });
+    const inv = doc({ kind: "INVOICE", lineItems: [{ id: "1", sku: "S", description: "Pens", qty: 10, unitPrice: 1.9 }] });
     const r = reconcile(po, inv);
     expect(r.lines[0].status).toBe("UNDER_BILLED");
     expect(r.status).toBe("APPROVED_FOR_PAYMENT");
+  });
+
+  it("flags short billing as QTY_SHORT (review, not a payment hold)", () => {
+    const po = doc({ kind: "PO", lineItems: [{ id: "1", sku: "S", description: "Pens", qty: 50, unitPrice: 12.4 }] });
+    const inv = doc({ kind: "INVOICE", lineItems: [{ id: "1", sku: "S", description: "Pens", qty: 45, unitPrice: 12.4 }] });
+    const r = reconcile(po, inv);
+    const [line] = r.lines;
+    expect(line.status).toBe("SHORT_BILLED");
+    expect(line.discrepancies).toMatchObject([{ type: "QTY_SHORT", amountCents: -6200, informational: true }]);
+    expect(line.discrepancies[0].detail).toMatch(/Billed 45 of 50 ordered: 5 units \(\$62\.00\) still open/);
+    expect(r.status).toBe("APPROVED_FOR_PAYMENT");
+    expect(r.totals.heldCents).toBe(0);
+    expect(r.countsByType.QTY_SHORT).toBe(1);
+  });
+
+  it("never reports MATCHED when qty, unit price or amount differ (randomized)", () => {
+    let seed = 42;
+    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    const pick = <T,>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
+    for (let i = 0; i < 2000; i++) {
+      const poQty = pick([1, 5, 10, 50, 100]);
+      const poPrice = pick([0.035, 1.9, 12.4, 189]);
+      const invQty = pick([poQty, poQty, poQty - 1, poQty + 1, 0]);
+      const invPrice = pick([poPrice, poPrice, poPrice + 0.01, poPrice - 0.01, poPrice + 0.0005]);
+      const received = pick([undefined, poQty, Math.max(0, poQty - 1)]);
+      const tolerance = { mode: pick(["amount", "percent"] as const), value: pick([0, 5, 25]) };
+      const po = doc({ kind: "PO", lineItems: [{ id: "1", sku: "S-1", description: "Thing", qty: poQty, unitPrice: poPrice, receivedQty: received }] });
+      const inv = doc({ kind: "INVOICE", lineItems: [{ id: "1", sku: "S-1", description: "Thing", qty: invQty, unitPrice: invPrice }] });
+      const line = reconcile(po, inv, tolerance).lines.find((l) => l.kind === "ITEM")!;
+      if (line.status === "MATCHED") {
+        expect(line.invoice!.qty).toBe(line.po!.qty);
+        expect(Math.abs(line.invoice!.unitPrice - line.po!.unitPrice)).toBeLessThanOrEqual(0.001);
+        expect(line.invoice!.totalCents).toBe(line.po!.totalCents);
+      }
+      if (invQty > poQty) expect(line.discrepancies.some((d) => d.type === "QTY_OVERBILLED")).toBe(true);
+      if (invQty < poQty) expect(line.discrepancies.some((d) => d.type === "QTY_SHORT")).toBe(true);
+    }
   });
 });
 

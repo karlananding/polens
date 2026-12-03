@@ -79,6 +79,15 @@ function unit(dollars: number): string {
   return `$${dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: digits })}`;
 }
 
+function fmtQty(n: number): string {
+  return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+}
+
+/** Qty equal, unit price within $0.001, and extended amount equal to the cent. */
+export function sidesAgree(po: LineSide, inv: LineSide): boolean {
+  return Math.abs(po.qty - inv.qty) < 1e-9 && Math.abs(po.unitPrice - inv.unitPrice) <= 0.001 && po.totalCents === inv.totalCents;
+}
+
 function sumCents(values: number[]): number {
   return values.reduce((a, b) => a + b, 0);
 }
@@ -108,21 +117,29 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
   const poTotalCents = poSubtotalCents + poFeesCents + toCents(po.tax);
 
   const finish = (line: Omit<ReconciledLine, "status">, underBilled = false): ReconciledLine => {
-    const over = line.discrepancies.filter((d) => !d.withinTolerance);
+    const blocking = line.discrepancies.filter((d) => !d.withinTolerance && !d.informational);
     let status: ReconciledLine["status"];
     if (line.matchType === "UNMATCHED_PO") status = "NOT_BILLED";
-    else if (over.length) status = "FLAGGED";
+    else if (blocking.length) status = "FLAGGED";
+    else if (line.discrepancies.some((d) => d.type === "QTY_SHORT")) status = "SHORT_BILLED";
     else if (line.discrepancies.length) status = "WITHIN_TOLERANCE";
     else if (underBilled) status = "UNDER_BILLED";
     else status = "MATCHED";
+    // Strict gate: a MATCHED item or fee agrees with the PO on qty, unit price and amount.
+    // (Sales tax has its own rate check; its variance follows the flagged lines.)
+    if (status === "MATCHED" && line.kind !== "TAX" && line.po && line.invoice && !sidesAgree(line.po, line.invoice)) {
+      status = line.invoice.totalCents > line.po.totalCents ? "FLAGGED" : "UNDER_BILLED";
+    }
     return { ...line, status };
   };
 
-  const discrepancy = (type: DiscrepancyType, amountCents: number, detail: string, baseCents: number): Discrepancy => ({
+  const discrepancy = (type: DiscrepancyType, amountCents: number, detail: string, baseCents: number, informational = false): Discrepancy => ({
     type,
     amountCents,
     detail,
-    withinTolerance: isWithinTolerance(amountCents, tolerance, baseCents),
+    // Informational findings never hold payment, so tolerance doesn't apply to them.
+    withinTolerance: informational || isWithinTolerance(amountCents, tolerance, baseCents),
+    ...(informational ? { informational } : {}),
   });
 
   // ---- Merchandise lines ------------------------------------------------
@@ -190,6 +207,21 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
           ? `Billed ${invItem.qty}, received ${received} (ordered ${poItem.qty})`
           : `Billed ${invItem.qty}, ordered ${poItem.qty}`;
       found.push(discrepancy("QTY_OVERBILLED", qtyCents, `${why}: ${overQty} unit${overQty === 1 ? "" : "s"} over`, lineBase));
+    }
+    const shortQty = poItem.qty - invItem.qty;
+    if (shortQty > 1e-9) {
+      // Billed fewer units than ordered. Paying for what was billed is safe, so this
+      // never holds the invoice, but the line is not a match: someone should confirm
+      // a backorder / partial shipment and keep the balance open on the PO.
+      const received = poItem.receivedQty;
+      const open = `${fmtQty(shortQty)} unit${shortQty === 1 ? "" : "s"} (${money(extendCents(shortQty, poItem.unitPrice))}) still open on the PO`;
+      const why =
+        received === undefined
+          ? `Billed ${fmtQty(invItem.qty)} of ${fmtQty(poItem.qty)} ordered: ${open}. Confirm backorder or partial shipment`
+          : invItem.qty < received
+            ? `Billed ${fmtQty(invItem.qty)}, received ${fmtQty(received)} of ${fmtQty(poItem.qty)} ordered: ${fmtQty(received - invItem.qty)} received unit(s) not yet billed`
+            : `Billed ${fmtQty(invItem.qty)} = received ${fmtQty(received)} of ${fmtQty(poItem.qty)} ordered: ${open}`;
+      found.push(discrepancy("QTY_SHORT", -extendCents(shortQty, poItem.unitPrice), why, lineBase, true));
     }
 
     lines.push(
@@ -324,7 +356,7 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
   const invoiceTotalCents = billedMerchCents + invoiceFeesCents + invTaxCents;
   const supportedTotalCents = supportedMerchCents + supportedFeesCents + supportedTaxCents;
   const all = lines.flatMap((l) => l.discrepancies);
-  const countsByType: Record<DiscrepancyType, number> = { PRICE_VARIANCE: 0, QTY_OVERBILLED: 0, UNORDERED_FEE: 0, TAX_MISMATCH: 0 };
+  const countsByType: Record<DiscrepancyType, number> = { PRICE_VARIANCE: 0, QTY_OVERBILLED: 0, QTY_SHORT: 0, UNORDERED_FEE: 0, TAX_MISMATCH: 0 };
   for (const d of all) countsByType[d.type]++;
 
   const flaggedLineCount = lines.filter((l) => l.status === "FLAGGED").length;
@@ -352,6 +384,7 @@ export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: To
 export const DISCREPANCY_LABELS: Record<DiscrepancyType, string> = {
   PRICE_VARIANCE: "Price variance",
   QTY_OVERBILLED: "Qty over-billed",
+  QTY_SHORT: "Qty short-billed",
   UNORDERED_FEE: "Unordered fee",
   TAX_MISMATCH: "Tax mismatch",
 };
