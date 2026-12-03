@@ -1,0 +1,105 @@
+"use client";
+
+import { Check, Copy, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+export function cx(...parts: (string | false | null | undefined)[]) {
+  return parts.filter(Boolean).join(" ");
+}
+
+export function formatUsd(cents: number, opts: { signed?: boolean } = {}) {
+  const abs = (Math.abs(cents) / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+  if (cents < 0) return `-${abs}`;
+  return opts.signed && cents > 0 ? `+${abs}` : abs;
+}
+
+export function formatUnit(dollars: number) {
+  const hasSubCents = Math.round(dollars * 100) !== Math.round(dollars * 10000) / 100;
+  return dollars.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: hasSubCents ? 4 : 2 });
+}
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Fallback for browsers / iframes without async clipboard permission.
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  }
+}
+
+export function CopyButton({ getText, label, className, primary }: { getText: () => string; label: string; className?: string; primary?: boolean }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  return (
+    <button
+      type="button"
+      className={cx(primary ? "btn-primary" : "btn-secondary", className)}
+      onClick={async () => {
+        const ok = await copyText(getText());
+        setState(ok ? "copied" : "failed");
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => setState("idle"), 1800);
+      }}
+    >
+      {state === "copied" ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
+      <span aria-live="polite">{state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : label}</span>
+    </button>
+  );
+}
+
+export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      onClick={(e) => {
+        if (e.target === ref.current) onClose();
+      }}
+      className="m-auto w-[min(44rem,calc(100vw-2rem))] rounded-2xl bg-white p-0 text-slate-900 shadow-2xl ring-1 ring-slate-200 backdrop:bg-slate-900/40 backdrop:backdrop-blur-sm"
+      aria-labelledby="modal-title"
+    >
+      <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+        <h2 id="modal-title" className="text-base font-semibold tracking-tight">
+          {title}
+        </h2>
+        <button type="button" onClick={onClose} className="btn-ghost -mr-2 p-1.5" aria-label="Close">
+          <X className="size-4" />
+        </button>
+      </div>
+      <div className="max-h-[75vh] overflow-y-auto px-6 py-5">{children}</div>
+    </dialog>
+  );
+}
+
+export function SectionTitle({ icon, title, hint, children }: { icon: ReactNode; title: string; hint?: string; children?: ReactNode }) {
+  return (
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-2.5">
+        <span className="grid size-7 place-items-center rounded-lg bg-indigo-50 text-indigo-600 ring-1 ring-indigo-100">{icon}</span>
+        <div>
+          <h2 className="text-sm font-semibold tracking-tight text-slate-900">{title}</h2>
+          {hint && <p className="text-xs text-slate-500">{hint}</p>}
+        </div>
+      </div>
+      {children}
+    </div>
+  );
+}

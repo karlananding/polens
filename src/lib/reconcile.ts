@@ -1,0 +1,357 @@
+/**
+ * Deterministic PO ↔ invoice reconciliation engine.
+ *
+ * All financial math lives here, in integer cents. The LLM is only ever used
+ * upstream to *read* documents; it never computes a total, a variance or an
+ * approval decision.
+ *
+ * For each invoice line the engine works out what the PO (and, when present,
+ * the receiving record) supports paying, then explains any difference as one
+ * or more typed discrepancies:
+ *
+ *   PRICE_VARIANCE  invoice unit price above the PO unit price
+ *   QTY_OVERBILLED  billed qty above what was ordered or received
+ *   UNORDERED_FEE   ghost line items, or freight / surcharges not on the PO
+ *   TAX_MISMATCH    sales tax that doesn't match the PO's tax rate
+ *
+ * A configurable tolerance decides whether each discrepancy blocks payment.
+ */
+
+import { descriptionSimilarity, normalizeSku, pairItems } from "./match";
+import type {
+  Discrepancy,
+  DiscrepancyResult,
+  DiscrepancyType,
+  DocumentData,
+  Fee,
+  LineItem,
+  LineSide,
+  ReconciledLine,
+  Tolerance,
+} from "./types";
+
+export const DEFAULT_TOLERANCE: Tolerance = { mode: "amount", value: 0 };
+
+/** Sales tax is allowed this much rounding slack before it is flagged. */
+export const TAX_ROUNDING_SLACK_CENTS = 2;
+
+/** Dollars → integer cents (handles 0.1 + 0.2 style float noise). */
+export function toCents(dollars: number): number {
+  return Math.round((dollars + Number.EPSILON) * 100);
+}
+
+/** qty × unit price, rounded once to the nearest cent. */
+export function extendCents(qty: number, unitPrice: number): number {
+  return Math.round(qty * unitPrice * 100 + Number.EPSILON * Math.sign(qty * unitPrice));
+}
+
+function side(item: LineItem): LineSide {
+  return {
+    sku: item.sku,
+    description: item.description,
+    qty: item.qty,
+    unitPrice: item.unitPrice,
+    totalCents: extendCents(item.qty, item.unitPrice),
+    receivedQty: item.receivedQty,
+  };
+}
+
+function feeSide(fee: Fee): LineSide {
+  return { sku: "", description: fee.label, qty: 1, unitPrice: fee.amount, totalCents: toCents(fee.amount), receivedQty: undefined };
+}
+
+/** Is a discrepancy small enough to pass under the configured tolerance? */
+export function isWithinTolerance(amountCents: number, tolerance: Tolerance, baseCents: number): boolean {
+  const exposure = Math.abs(amountCents);
+  if (exposure === 0) return true;
+  if (tolerance.mode === "amount") return exposure <= toCents(Math.max(0, tolerance.value));
+  if (baseCents <= 0) return false;
+  return exposure * 100 <= baseCents * Math.max(0, tolerance.value) + 1e-9;
+}
+
+function money(cents: number): string {
+  const sign = cents < 0 ? "-" : "";
+  return `${sign}$${(Math.abs(cents) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function unit(dollars: number): string {
+  const digits = Math.round(dollars * 100) === dollars * 100 ? 2 : 4;
+  return `$${dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: digits })}`;
+}
+
+function sumCents(values: number[]): number {
+  return values.reduce((a, b) => a + b, 0);
+}
+
+/** Tax rate (percent) the PO implies: stated rate first, else tax ÷ merchandise. */
+export function expectedTaxRate(po: DocumentData): number | null {
+  if (typeof po.taxRate === "number" && Number.isFinite(po.taxRate) && po.taxRate >= 0) return po.taxRate;
+  const merch = sumCents(po.lineItems.map((i) => extendCents(i.qty, i.unitPrice)));
+  const tax = toCents(po.tax);
+  if (merch > 0 && tax > 0) return (tax / merch) * 100;
+  if (tax === 0) return 0;
+  return null;
+}
+
+/** Fees match first on type, then on a reworded label ("Freight" ≈ "Freight & Delivery"). */
+function feeSimilarity(po: Fee, inv: Fee): number {
+  if (po.type === inv.type && po.type !== "OTHER") return 1;
+  return descriptionSimilarity(po.label, inv.label);
+}
+
+export function reconcile(po: DocumentData, invoice: DocumentData, tolerance: Tolerance = DEFAULT_TOLERANCE): DiscrepancyResult {
+  const lines: ReconciledLine[] = [];
+  const poSubtotalCents = sumCents(po.lineItems.map((i) => extendCents(i.qty, i.unitPrice)));
+  const poFeesCents = sumCents(po.fees.map((f) => toCents(f.amount)));
+  const poTotalCents = poSubtotalCents + poFeesCents + toCents(po.tax);
+
+  const finish = (line: Omit<ReconciledLine, "status">, underBilled = false): ReconciledLine => {
+    const over = line.discrepancies.filter((d) => !d.withinTolerance);
+    let status: ReconciledLine["status"];
+    if (line.matchType === "UNMATCHED_PO") status = "NOT_BILLED";
+    else if (over.length) status = "FLAGGED";
+    else if (line.discrepancies.length) status = "WITHIN_TOLERANCE";
+    else if (underBilled) status = "UNDER_BILLED";
+    else status = "MATCHED";
+    return { ...line, status };
+  };
+
+  const discrepancy = (type: DiscrepancyType, amountCents: number, detail: string, baseCents: number): Discrepancy => ({
+    type,
+    amountCents,
+    detail,
+    withinTolerance: isWithinTolerance(amountCents, tolerance, baseCents),
+  });
+
+  // ---- Merchandise lines ------------------------------------------------
+  const pairs = pairItems(po.lineItems, invoice.lineItems);
+  const pairByInv = new Map(pairs.map((p) => [p.invIndex, p]));
+  const matchedPo = new Set(pairs.map((p) => p.poIndex));
+  let supportedMerchCents = 0;
+  let billedMerchCents = 0;
+
+  invoice.lineItems.forEach((invItem, invIndex) => {
+    const inv = side(invItem);
+    billedMerchCents += inv.totalCents;
+    const pair = pairByInv.get(invIndex);
+
+    if (!pair) {
+      // Ghost line item: billed but never ordered.
+      lines.push(
+        finish({
+          id: `item-${invItem.id}`,
+          kind: "ITEM",
+          matchType: "UNMATCHED_INVOICE",
+          matchScore: 0,
+          invoice: inv,
+          varianceCents: inv.totalCents,
+          discrepancies:
+            inv.totalCents > 0
+              ? [discrepancy("UNORDERED_FEE", inv.totalCents, `"${invItem.description || invItem.sku}" is not on the PO`, poTotalCents)]
+              : [],
+        }),
+      );
+      return;
+    }
+
+    const poItem = po.lineItems[pair.poIndex];
+    const poSide = side(poItem);
+    // Billable cap: what was ordered, further limited by what was received.
+    const cap = Math.max(0, Math.min(poItem.qty, poItem.receivedQty ?? poItem.qty));
+    const acceptedQty = Math.min(Math.max(invItem.qty, 0), cap);
+    const supportedCents = extendCents(acceptedQty, Math.min(invItem.unitPrice, poItem.unitPrice));
+    supportedMerchCents += supportedCents;
+    const varianceCents = inv.totalCents - supportedCents;
+    const lineBase = poSide.totalCents;
+
+    const found: Discrepancy[] = [];
+    const priceDelta = invItem.unitPrice - poItem.unitPrice;
+    let priceCents = 0;
+    if (priceDelta > 1e-9 && acceptedQty > 0) {
+      priceCents = extendCents(acceptedQty, priceDelta);
+      found.push(
+        discrepancy(
+          "PRICE_VARIANCE",
+          priceCents,
+          `Unit price ${unit(invItem.unitPrice)} vs PO ${unit(poItem.unitPrice)} (+${unit(priceDelta)} × ${acceptedQty})`,
+          lineBase,
+        ),
+      );
+    }
+    const overQty = invItem.qty - cap;
+    if (overQty > 1e-9) {
+      // Remainder of the variance, so price + qty always sum to the line variance exactly.
+      const qtyCents = varianceCents - priceCents;
+      const received = poItem.receivedQty;
+      const why =
+        received !== undefined && received < poItem.qty
+          ? `Billed ${invItem.qty}, received ${received} (ordered ${poItem.qty})`
+          : `Billed ${invItem.qty}, ordered ${poItem.qty}`;
+      found.push(discrepancy("QTY_OVERBILLED", qtyCents, `${why}: ${overQty} unit${overQty === 1 ? "" : "s"} over`, lineBase));
+    }
+
+    lines.push(
+      finish({
+        id: `item-${invItem.id}`,
+        kind: "ITEM",
+        matchType: normalizeSku(poItem.sku) && poItem.sku.trim().toUpperCase() === invItem.sku.trim().toUpperCase() ? "EXACT" : "FUZZY",
+        matchScore: pair.score,
+        po: poSide,
+        invoice: inv,
+        varianceCents,
+        discrepancies: found,
+      }, priceDelta < -1e-9),
+    );
+  });
+
+  po.lineItems.forEach((poItem, poIndex) => {
+    if (matchedPo.has(poIndex)) return;
+    lines.push(
+      finish({
+        id: `po-${poItem.id}`,
+        kind: "ITEM",
+        matchType: "UNMATCHED_PO",
+        matchScore: 0,
+        po: side(poItem),
+        varianceCents: 0,
+        discrepancies: [],
+      }),
+    );
+  });
+
+  // ---- Ancillary fees ---------------------------------------------------
+  const feePairs = pairItems(
+    po.fees.map((f) => ({ ...f, sku: "", description: f.label })),
+    invoice.fees.map((f) => ({ ...f, sku: "", description: f.label })),
+    feeSimilarity,
+    0.5,
+  );
+  const feePairByInv = new Map(feePairs.map((p) => [p.invIndex, p]));
+  const matchedPoFees = new Set(feePairs.map((p) => p.poIndex));
+  let supportedFeesCents = 0;
+
+  invoice.fees.forEach((fee, invIndex) => {
+    const inv = feeSide(fee);
+    const pair = feePairByInv.get(invIndex);
+    if (!pair) {
+      lines.push(
+        finish({
+          id: `fee-${fee.id}`,
+          kind: "FEE",
+          matchType: "UNMATCHED_INVOICE",
+          matchScore: 0,
+          invoice: inv,
+          varianceCents: inv.totalCents,
+          discrepancies:
+            inv.totalCents > 0 ? [discrepancy("UNORDERED_FEE", inv.totalCents, `${fee.label} was not approved on the PO`, poTotalCents)] : [],
+        }),
+      );
+      return;
+    }
+    const poFee = po.fees[pair.poIndex];
+    const poSide = feeSide(poFee);
+    const supported = Math.min(inv.totalCents, poSide.totalCents);
+    supportedFeesCents += supported;
+    const over = inv.totalCents - supported;
+    lines.push(
+      finish({
+        id: `fee-${fee.id}`,
+        kind: "FEE",
+        matchType: "FUZZY",
+        matchScore: pair.score,
+        po: poSide,
+        invoice: inv,
+        varianceCents: inv.totalCents - supported,
+        discrepancies:
+          over > 0 ? [discrepancy("UNORDERED_FEE", over, `${fee.label} ${money(inv.totalCents)} exceeds approved ${money(poSide.totalCents)}`, poSide.totalCents)] : [],
+      }),
+    );
+  });
+
+  po.fees.forEach((fee, poIndex) => {
+    if (matchedPoFees.has(poIndex)) return;
+    lines.push(
+      finish({ id: `pofee-${fee.id}`, kind: "FEE", matchType: "UNMATCHED_PO", matchScore: 0, po: feeSide(fee), varianceCents: 0, discrepancies: [] }),
+    );
+  });
+
+  // ---- Sales tax --------------------------------------------------------
+  const rate = expectedTaxRate(po);
+  const invTaxCents = toCents(invoice.tax);
+  const poTaxCents = toCents(po.tax);
+  let supportedTaxCents = invTaxCents;
+  if (invTaxCents > 0 || poTaxCents > 0) {
+    const found: Discrepancy[] = [];
+    if (rate === null) {
+      supportedTaxCents = 0;
+      found.push(discrepancy("TAX_MISMATCH", invTaxCents, "Invoice charges sales tax but the PO has no tax terms", poTotalCents));
+    } else {
+      // Arithmetic check: tax the vendor should have charged on what they billed.
+      const expectedOnBilled = Math.round((billedMerchCents * rate) / 100);
+      const diff = invTaxCents - expectedOnBilled;
+      // Payable tax: the PO rate applied to merchandise the PO supports.
+      supportedTaxCents = Math.min(invTaxCents, Math.round((supportedMerchCents * rate) / 100));
+      if (Math.abs(diff) > TAX_ROUNDING_SLACK_CENTS) {
+        const billedRate = billedMerchCents > 0 ? (invTaxCents / billedMerchCents) * 100 : 0;
+        found.push(
+          discrepancy(
+            "TAX_MISMATCH",
+            diff,
+            `Tax ${money(invTaxCents)} (${billedRate.toFixed(2)}%) vs expected ${money(expectedOnBilled)} at PO rate ${rate.toFixed(2)}%`,
+            poTaxCents || poTotalCents,
+          ),
+        );
+      }
+    }
+    lines.push(
+      finish({
+        id: "tax",
+        kind: "TAX",
+        matchType: "SUMMARY",
+        matchScore: 1,
+        po: { sku: "", description: rate !== null ? `Sales tax (${rate.toFixed(2)}%)` : "Sales tax", qty: 1, unitPrice: po.tax, totalCents: poTaxCents },
+        invoice: { sku: "", description: "Sales tax", qty: 1, unitPrice: invoice.tax, totalCents: invTaxCents },
+        varianceCents: invTaxCents - supportedTaxCents,
+        discrepancies: found,
+      }),
+    );
+  }
+
+  // ---- Roll-up ----------------------------------------------------------
+  const invoiceFeesCents = sumCents(invoice.fees.map((f) => toCents(f.amount)));
+  const invoiceTotalCents = billedMerchCents + invoiceFeesCents + invTaxCents;
+  const supportedTotalCents = supportedMerchCents + supportedFeesCents + supportedTaxCents;
+  const all = lines.flatMap((l) => l.discrepancies);
+  const countsByType: Record<DiscrepancyType, number> = { PRICE_VARIANCE: 0, QTY_OVERBILLED: 0, UNORDERED_FEE: 0, TAX_MISMATCH: 0 };
+  for (const d of all) countsByType[d.type]++;
+
+  const flaggedLineCount = lines.filter((l) => l.status === "FLAGGED").length;
+  return {
+    status: flaggedLineCount > 0 ? "HOLD_FOR_REVIEW" : "APPROVED_FOR_PAYMENT",
+    lines,
+    tolerance,
+    totals: {
+      poSubtotalCents,
+      poTotalCents,
+      invoiceSubtotalCents: billedMerchCents,
+      invoiceTotalCents,
+      supportedTotalCents,
+      netVarianceCents: invoiceTotalCents - supportedTotalCents,
+      exposureCents: sumCents(all.map((d) => Math.max(0, d.amountCents))),
+      heldCents: sumCents(all.filter((d) => !d.withinTolerance).map((d) => Math.abs(d.amountCents))),
+    },
+    flaggedLineCount,
+    discrepancyLineCount: lines.filter((l) => l.discrepancies.length > 0).length,
+    countsByType,
+    expectedTaxRate: rate,
+  };
+}
+
+export const DISCREPANCY_LABELS: Record<DiscrepancyType, string> = {
+  PRICE_VARIANCE: "Price variance",
+  QTY_OVERBILLED: "Qty over-billed",
+  UNORDERED_FEE: "Unordered fee",
+  TAX_MISMATCH: "Tax mismatch",
+};
+
+export { money as formatCents };

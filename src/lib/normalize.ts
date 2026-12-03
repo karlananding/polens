@@ -1,0 +1,269 @@
+/**
+ * Turns messy spreadsheet rows (CSV/XLSX) or AI-extracted JSON into a clean
+ * `DocumentData`. Shared by the browser parsers and the PDF API route so both
+ * paths obey identical rules.
+ */
+
+import type { DocumentData, DocumentKind, DocumentSource, Fee, FeeType, LineItem } from "./types";
+
+export type Cell = string | number | boolean | null | undefined | Date;
+
+type Field = "sku" | "description" | "qty" | "received" | "unitPrice" | "total" | "type";
+
+/** Header aliases after normalization (lower-case, alphanumerics + spaces). */
+const ALIASES: Record<Field, string[]> = {
+  received: ["qty received", "received", "received qty", "recd", "recd qty", "qty recd", "rcvd", "qty rcvd", "receipt qty", "quantity received"],
+  total: ["total", "line total", "amount", "extended", "ext price", "extended price", "ext amount", "extended amount", "line amount", "net amount", "total price", "ext", "line value"],
+  unitPrice: ["unit price", "price", "unit cost", "rate", "cost", "price each", "unit amount", "price ea", "unit rate", "net price"],
+  qty: ["qty", "quantity", "qty ordered", "ordered", "order qty", "qty billed", "billed qty", "qty shipped", "shipped", "units", "qty invoiced", "invoiced qty", "quantity ordered", "quantity billed", "ord qty"],
+  sku: ["sku", "item", "item no", "item number", "item code", "part", "part no", "part number", "product code", "catalog", "catalog no", "vendor item", "material", "item id", "product id", "code", "model"],
+  description: ["description", "desc", "item description", "product", "product name", "details", "item name", "name", "product description", "line description"],
+  type: ["type", "line type", "category", "charge type", "kind"],
+};
+
+export function normHeader(h: Cell): string {
+  return String(h ?? "")
+    .toLowerCase()
+    .replace(/'/g, "")
+    .replace(/#/g, " no ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function fieldFor(header: string): Field | null {
+  if (!header || /\b(uom|measure)\b/.test(header)) return null;
+  for (const field of Object.keys(ALIASES) as Field[]) {
+    if (ALIASES[field].includes(header)) return field;
+  }
+  // Looser fallbacks for long vendor headers ("Qty Shipped This Invoice").
+  if (/\brec(eiv|v|')?e?d\b|\breceived\b/.test(header)) return "received";
+  if (/\b(ext|extended|line total|amount)\b/.test(header)) return "total";
+  if (/\b(unit|price|cost)\b/.test(header)) return "unitPrice";
+  if (/\b(qty|quantity)\b/.test(header)) return "qty";
+  if (/\b(sku|part|item no|item code|catalog)\b/.test(header)) return "sku";
+  if (/\bdesc/.test(header)) return "description";
+  return null;
+}
+
+/** "$1,234.50", "(12.00)", "1.234,00"-free US formats → number | null. */
+export function parseNumber(v: Cell): number | null {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (v === null || v === undefined || typeof v === "boolean" || v instanceof Date) return null;
+  let s = String(v).trim();
+  if (!s) return null;
+  const negative = /^\(.*\)$/.test(s) || /^-/.test(s) || /-$/.test(s);
+  s = s.replace(/[()$,\s]|USD/gi, "").replace(/^-|-$/g, "");
+  if (!/^\d*\.?\d+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? (negative ? -n : n) : null;
+}
+
+const SUMMARY_RE = /^(sub[\s-]?total|subtotal|grand total|total|invoice total|po total|order total|total due|amount due|balance( due)?|net total|merchandise total)\b/i;
+const TAX_RE = /\b(sales\s*tax|tax|vat|gst|hst|use tax)\b/i;
+const FEE_RE = /\b(freight|shipping|delivery|fuel|surcharge|handling|s\s*&\s*h|restock|restocking|expedite|expedited|rush|pallet fee|liftgate|hazmat|service fee|processing fee|small order fee|fee)\b/i;
+
+export function classifyFee(label: string): FeeType {
+  if (/fuel|surcharge/i.test(label)) return "FUEL_SURCHARGE";
+  if (/freight|shipping|delivery|ltl|liftgate/i.test(label)) return "FREIGHT";
+  if (/handling|s\s*&\s*h/i.test(label)) return "HANDLING";
+  return "OTHER";
+}
+
+function parseRate(text: string): number | undefined {
+  const m = text.match(/(\d{1,2}(?:\.\d+)?)\s*%/);
+  return m ? Number(m[1]) : undefined;
+}
+
+const META: { key: "documentNumber" | "vendor" | "date"; re: RegExp }[] = [
+  { key: "documentNumber", re: /^(po|p o|purchase order|invoice|inv|bill|document|order)\s*(no|number|num|id)?$/ },
+  { key: "vendor", re: /^(vendor|supplier|seller|sold by|remit to|from|vendor name|supplier name)$/ },
+  { key: "date", re: /^(date|po date|invoice date|order date|issue date|bill date)$/ },
+];
+
+export interface TableParseResult {
+  doc: DocumentData;
+  headerRow: number;
+  mapped: Partial<Record<Field, string>>;
+}
+
+/**
+ * Parse a 2-D table: optional "Key, Value" metadata block, a header row,
+ * item rows, then fee / tax / total rows in any order.
+ */
+export function parseTable(rows: Cell[][], kind: DocumentKind, source: DocumentSource, fileName?: string): TableParseResult {
+  const clean = rows.map((r) => r.map((c) => (typeof c === "string" ? c.trim() : c)));
+  let headerRow = -1;
+  let columns: (Field | null)[] = [];
+  const scanLimit = Math.min(clean.length, 25);
+  for (let i = 0; i < scanLimit; i++) {
+    const cols = clean[i].map((c) => fieldFor(normHeader(c)));
+    const fields = new Set(cols.filter(Boolean));
+    const hasMoney = fields.has("unitPrice") || fields.has("total");
+    if (fields.size >= 3 && hasMoney && (fields.has("description") || fields.has("sku"))) {
+      headerRow = i;
+      // Several qty columns (ordered / shipped / billed): pick the one this document type means.
+      const headers = clean[i].map((c) => normHeader(c));
+      const qtyIdx = cols.flatMap((f, idx) => (f === "qty" ? [idx] : []));
+      const prefer = kind === "INVOICE" ? /bill|invoic|ship/ : /order|\bord\b/;
+      const qtyPick = qtyIdx.find((idx) => prefer.test(headers[idx])) ?? qtyIdx[0];
+      // Otherwise the first column wins when two headers map to the same field.
+      const seen = new Set<Field>();
+      columns = cols.map((f, idx) => {
+        if (!f || seen.has(f) || (f === "qty" && idx !== qtyPick)) return null;
+        seen.add(f);
+        return f;
+      });
+      break;
+    }
+  }
+  if (headerRow === -1) {
+    throw new Error(
+      "Couldn't find a header row. Expected columns like SKU, Description, Qty, Unit Price and Total. Try a PDF instead, or download a sample CSV to see the format.",
+    );
+  }
+
+  const meta: Partial<Record<"documentNumber" | "vendor" | "date", string>> = {};
+  for (const r of clean.slice(0, headerRow)) {
+    const label = normHeader(r[0]);
+    const value = r.slice(1).find((c) => c !== "" && c !== null && c !== undefined);
+    if (value === undefined) continue;
+    for (const m of META) if (!meta[m.key] && m.re.test(label)) meta[m.key] = cellText(value);
+  }
+
+  const mapped: Partial<Record<Field, string>> = {};
+  columns.forEach((f, i) => {
+    if (f) mapped[f] = String(clean[headerRow][i]);
+  });
+  const get = (r: Cell[], f: Field): Cell => {
+    const idx = columns.indexOf(f);
+    return idx >= 0 ? r[idx] : undefined;
+  };
+
+  const lineItems: LineItem[] = [];
+  const fees: Fee[] = [];
+  const warnings: string[] = [];
+  let tax = 0;
+  let taxRate: number | undefined;
+
+  clean.slice(headerRow + 1).forEach((r, offset) => {
+    if (r.every((c) => c === "" || c === null || c === undefined)) return;
+    const sku = cellText(get(r, "sku"));
+    const description = cellText(get(r, "description"));
+    const typeText = cellText(get(r, "type"));
+    // Label for fee/tax/total rows may sit in any text column.
+    const label = description || sku || r.map(cellText).find((c) => c && parseNumber(c) === null) || "";
+    const qty = parseNumber(get(r, "qty"));
+    const unitPrice = parseNumber(get(r, "unitPrice"));
+    const total = parseNumber(get(r, "total"));
+    const received = parseNumber(get(r, "received"));
+    const amount = total ?? (unitPrice !== null ? unitPrice * (qty ?? 1) : null);
+    const rowNo = headerRow + offset + 2;
+
+    if (SUMMARY_RE.test(label) && !TAX_RE.test(label)) return;
+    if (/^tax$/i.test(typeText) || TAX_RE.test(label)) {
+      if (amount !== null) tax += amount;
+      taxRate ??= parseRate(label);
+      return;
+    }
+    const looksLikeFee = /fee|freight|shipping|charge/i.test(typeText) || (FEE_RE.test(label) && (!sku || (qty ?? 1) <= 1) && received === null);
+    if (looksLikeFee) {
+      if (amount !== null && amount !== 0) fees.push({ id: `f${fees.length + 1}`, label, type: classifyFee(label), amount: round2(amount) });
+      return;
+    }
+
+    if (qty === null && unitPrice === null && total === null) return;
+    const q = qty ?? (unitPrice !== null && total !== null && unitPrice !== 0 ? round4(total / unitPrice) : 1);
+    const p = unitPrice ?? (total !== null && q ? round4(total / q) : 0);
+    if (!sku && !description) {
+      warnings.push(`Row ${rowNo}: skipped a priced row with no SKU or description.`);
+      return;
+    }
+    const item: LineItem = { id: `l${lineItems.length + 1}`, sku, description, qty: q, unitPrice: p };
+    if (received !== null && kind === "PO") item.receivedQty = received;
+    if (total !== null) {
+      item.statedTotal = total;
+      if (Math.abs(Math.round(q * p * 100) - Math.round(total * 100)) > 1) {
+        warnings.push(`Row ${rowNo} (${sku || description}): stated total $${total.toFixed(2)} ≠ ${q} × $${p} — PO Lens uses qty × unit price.`);
+      }
+    }
+    lineItems.push(item);
+  });
+
+  if (!lineItems.length) throw new Error("No line items were found under the header row.");
+
+  return {
+    headerRow,
+    mapped,
+    doc: {
+      kind,
+      documentNumber: meta.documentNumber ?? "",
+      vendor: meta.vendor ?? "",
+      date: meta.date ?? "",
+      lineItems,
+      fees,
+      tax: round2(tax),
+      ...(taxRate !== undefined ? { taxRate } : {}),
+      source,
+      fileName,
+      warnings,
+    },
+  };
+}
+
+function cellText(c: Cell): string {
+  if (c === null || c === undefined) return "";
+  if (c instanceof Date) return c.toISOString().slice(0, 10);
+  return String(c).trim();
+}
+
+function round2(n: number) {
+  return Math.round(n * 100) / 100;
+}
+function round4(n: number) {
+  return Math.round(n * 10000) / 10000;
+}
+
+/** Shape the Gemini route returns (validated server-side with zod). */
+export interface ExtractedDocument {
+  documentNumber: string;
+  vendor: string;
+  date: string;
+  lineItems: { sku: string; description: string; qty: number | null; unitPrice: number | null; lineTotal: number | null; receivedQty: number | null }[];
+  fees: { label: string; amount: number }[];
+  tax: number;
+  taxRate: number | null;
+}
+
+export function fromExtracted(x: ExtractedDocument, kind: DocumentKind, source: DocumentSource, fileName?: string): DocumentData {
+  const warnings: string[] = [];
+  const lineItems: LineItem[] = x.lineItems
+    .filter((l) => l.description || l.sku)
+    .map((l, i) => {
+      // Missing values are derived here in TypeScript, never by the model.
+      const qty = l.qty ?? (l.unitPrice && l.lineTotal !== null ? round4(l.lineTotal / l.unitPrice) : 1);
+      const unitPrice = l.unitPrice ?? (l.lineTotal !== null && qty ? round4(l.lineTotal / qty) : 0);
+      const item: LineItem = { id: `l${i + 1}`, sku: l.sku.trim(), description: l.description.trim(), qty, unitPrice };
+      if (kind === "PO" && l.receivedQty !== null) item.receivedQty = l.receivedQty;
+      if (l.lineTotal !== null) {
+        item.statedTotal = l.lineTotal;
+        if (Math.abs(Math.round(qty * unitPrice * 100) - Math.round(l.lineTotal * 100)) > 1) {
+          warnings.push(`${item.sku || item.description}: printed total $${l.lineTotal.toFixed(2)} ≠ ${qty} × $${unitPrice}. PO Lens uses qty × unit price.`);
+        }
+      }
+      return item;
+    });
+  return {
+    kind,
+    documentNumber: x.documentNumber,
+    vendor: x.vendor,
+    date: x.date,
+    lineItems,
+    fees: x.fees.filter((f) => f.amount !== 0).map((f, i) => ({ id: `f${i + 1}`, label: f.label, type: classifyFee(f.label), amount: round2(f.amount) })),
+    tax: round2(x.tax),
+    ...(x.taxRate !== null ? { taxRate: x.taxRate } : {}),
+    source,
+    fileName,
+    warnings,
+  };
+}
