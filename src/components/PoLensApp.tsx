@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   TrendingUp,
+  Zap,
 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { isAiFile, parseDocumentFile } from "@/lib/parse-file";
@@ -20,6 +21,7 @@ import { reconcile } from "@/lib/reconcile";
 import { DEFAULT_SCENARIO, getScenario, SCENARIOS, type ScenarioId } from "@/lib/scenarios";
 import type { DocumentData, DocumentKind } from "@/lib/types";
 import { Dropzone, type DropState } from "./Dropzone";
+import { AutomationRoadmap } from "./AutomationRoadmap";
 import { HowItWorks } from "./HowItWorks";
 import { LineTable } from "./LineTable";
 import { SampleFiles } from "./SampleFiles";
@@ -37,6 +39,8 @@ export function PoLensApp() {
   const [howOpen, setHowOpen] = useState(false);
   const closeHow = useCallback(() => setHowOpen(false), []);
   const [termsOpen, setTermsOpen] = useState(false);
+  const [roadmapOpen, setRoadmapOpen] = useState(false);
+  const closeRoadmap = useCallback(() => setRoadmapOpen(false), []);
   const closeTerms = useCallback(() => setTermsOpen(false), []);
 
   const result = useMemo(() => (po && invoice ? reconcile(po, invoice) : null), [po, invoice]);
@@ -79,18 +83,21 @@ export function PoLensApp() {
       {/* Portfolio utility bar */}
       <nav aria-label="Portfolio" className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
-          <a href="https://gunukim.com" className="-my-1.5 inline-flex items-center gap-1.5 py-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900">
+          <a href="https://gunukim.com" className="-my-1.5 inline-flex shrink-0 items-center gap-1.5 py-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900">
             <ArrowLeft className="size-3.5" aria-hidden />
             gunukim.com
           </a>
-          <button
-            type="button"
-            onClick={() => setHowOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:border-slate-900 hover:text-slate-900"
-          >
-            <HelpCircle className="size-3.5" aria-hidden />
-            How It Works
-          </button>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setRoadmapOpen(true)} aria-label="Automation Roadmap" className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 px-2.5 py-1.5 text-xs sm:px-3 font-medium text-slate-600 transition-colors hover:border-slate-900 hover:text-slate-900">
+              <Zap className="size-3.5" aria-hidden />
+              <span className="sm:hidden">Roadmap</span>
+              <span className="hidden sm:inline">Automation Roadmap</span>
+            </button>
+            <button type="button" onClick={() => setHowOpen(true)} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 px-2.5 py-1.5 text-xs sm:px-3 font-medium text-slate-600 transition-colors hover:border-slate-900 hover:text-slate-900">
+              <HelpCircle className="size-3.5" aria-hidden />
+              How It Works
+            </button>
+          </div>
         </div>
       </nav>
 
@@ -228,6 +235,7 @@ export function PoLensApp() {
         </div>
       </footer>
 
+      <AutomationRoadmap open={roadmapOpen} onClose={closeRoadmap} />
       <HowItWorks open={howOpen} onClose={closeHow} />
       <TermsOfService open={termsOpen} onClose={closeTerms} />
     </div>
