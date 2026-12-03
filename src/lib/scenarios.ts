@@ -6,7 +6,7 @@
 
 import type { DocumentData, Fee, LineItem } from "./types";
 
-export type ScenarioId = "A" | "B" | "C";
+export type ScenarioId = "hold" | "approved";
 
 export interface Scenario {
   id: ScenarioId;
@@ -45,10 +45,10 @@ function doc(base: Omit<DocumentData, "tax" | "source">, ratePct: number): Docum
 }
 
 // ---------------------------------------------------------------------------
-// Scenario A: unapproved fuel & freight surcharge + a $2 unit price creep.
-// This is also the downloadable sample set (ERP CSV PO, vendor PDF invoice,
-// alt XLSX invoice), so the vendor side deliberately rewords descriptions
-// and reformats one catalog number.
+// Hold for Review: $2 unit price creep, 4 boxes of gloves over-billed and an
+// unapproved fuel & freight surcharge. This is also the downloadable sample
+// set (ERP CSV PO + vendor XLSX invoice), so the vendor side deliberately
+// rewords descriptions and reformats one catalog number.
 // ---------------------------------------------------------------------------
 const A_RATE = 8.25;
 const aPo = doc(
@@ -79,7 +79,7 @@ const aInv = doc(
     lineItems: items("a-inv-", [
       ["APX-WP-100BK", "Pro Widget - Black", 50, 12.4],
       ["DRV-IMP20V", "20V Impact Driver Kit (Cordless)", 10, 191.0],
-      ["GLV-NIT-L", "Nitrile Gloves - Lg (100 ct)", 40, 18.75],
+      ["GLV-NIT-L", "Nitrile Gloves - Lg (100 ct)", 44, 18.75],
       ["SAF-GLS-CLR", "Anti-Fog Safety Glasses - Clr", 60, 6.25],
       ["TAPE-DUCT-2", "Duct Tape 2\" x 60 yd Slvr", 24, 8.9],
     ]),
@@ -89,45 +89,7 @@ const aInv = doc(
 );
 
 // ---------------------------------------------------------------------------
-// Scenario B: partial shipment billed in full (100 ordered, 80 received)
-// ---------------------------------------------------------------------------
-const B_RATE = 6.25;
-const bPo = doc(
-  {
-    kind: "PO",
-    documentNumber: "PO-2026-1188",
-    vendor: "Ridgeline Industrial Packaging",
-    date: "2026-11-05",
-    taxRate: B_RATE,
-    lineItems: items("b-po-", [
-      ["STR-18-80G", "Stretch Wrap 18in x 1500ft, 80 Gauge", 100, 24.6, 80],
-      ["TAPE-3-HD24", "Heavy-Duty Packing Tape 3in x 110yd, 24 Rolls", 12, 64.2, 12],
-      ["BOX-181212-DW", "Double-Wall Corrugated Box 18x12x12, Bundle of 25", 16, 58.4, 16],
-      ["LBL-4X6-TH", "Thermal Shipping Labels 4x6, 500/Roll", 10, 18.75, 10],
-    ]),
-    fees: fees("b-po-", [["Freight (LTL)", "FREIGHT", 120.0]]),
-  },
-  B_RATE,
-);
-const bInv = doc(
-  {
-    kind: "INVOICE",
-    documentNumber: "RIP-30977",
-    vendor: "Ridgeline Industrial Packaging",
-    date: "2026-11-18",
-    lineItems: items("b-inv-", [
-      ["STR-18-80G", "Stretch Film 18\" x 1500' 80ga", 100, 24.6],
-      ["TAPE-3-HD24", "Packing Tape Heavy Duty 3\" x 110 yd (24 rolls)", 12, 64.2],
-      ["BOX-181212-DW", "Corrugated Box Double Wall 18x12x12 (25/bundle)", 16, 58.4],
-      ["LBL-4X6-TH", "4x6 Thermal Labels, 500 per Roll", 10, 18.75],
-    ]),
-    fees: fees("b-inv-", [["LTL Freight", "FREIGHT", 120.0]]),
-  },
-  B_RATE,
-);
-
-// ---------------------------------------------------------------------------
-// Scenario C: clean three-way match (PO = receipt = invoice)
+// Auto-Approved: clean three-way match (PO = receipt = invoice)
 // ---------------------------------------------------------------------------
 const C_RATE = 7.0;
 const cPo = doc(
@@ -166,32 +128,24 @@ const cInv = doc(
 
 export const SCENARIOS: Scenario[] = [
   {
-    id: "A",
-    title: "Hidden Freight & Unit Price Hike",
-    tagline: "$2/unit creep on impact drivers plus an unapproved $45 fuel & freight surcharge",
+    id: "hold",
+    title: "Hold for Review",
+    tagline: "$2/unit price hike, 4 boxes over-billed and an unapproved $45 fuel & freight surcharge",
     expected: "Hold for review",
     po: aPo,
     invoice: aInv,
   },
   {
-    id: "B",
-    title: "Partial Shipment / Over-Billing",
-    tagline: "100 ordered, 80 received on the dock, 100 billed",
-    expected: "Hold for review",
-    po: bPo,
-    invoice: bInv,
-  },
-  {
-    id: "C",
-    title: "Clean 3-Way Match",
-    tagline: "PO, receiving and invoice agree to the cent",
+    id: "approved",
+    title: "Auto-Approved",
+    tagline: "Clean 3-way match: PO, receiving and invoice agree to the cent",
     expected: "Auto-approved",
     po: cPo,
     invoice: cInv,
   },
 ];
 
-export const DEFAULT_SCENARIO: ScenarioId = "A";
+export const DEFAULT_SCENARIO: ScenarioId = "hold";
 
 export function getScenario(id: ScenarioId): Scenario {
   const s = SCENARIOS.find((x) => x.id === id);

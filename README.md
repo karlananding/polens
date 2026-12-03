@@ -6,15 +6,14 @@ AI reads messy documents; deterministic TypeScript does every dollar of math.
 
 ## Features
 
-- **3 one-click scenarios** (no upload, no API key): hidden fuel surcharge + $2 unit price creep, partial shipment over-billing (100 ordered / 80 received / 100 billed), and a clean 3-way match.
-- **Heterogeneous sample files** (Scenario A, generated in the browser), so the upload path proves format normalization:
+- **2 one-click scenarios** (no upload, no API key):
+  - **Hold for Review** (default): a $2/unit price hike, 4 boxes over-billed and an unapproved $45 fuel & freight surcharge. Findings shows `[PRICE]`, `[QTY]`, `[UNORDERED]` and `[AMT]` chips, the offending cells turn red, and a dispute email is drafted.
+  - **Auto-Approved**: a clean 3-way match (PO = receiving = invoice), $0.00 variance, `ALL MATCHED · 0 DISCREPANCIES`.
+- **Sample files** for the Hold for Review demo, generated and parsed entirely in the browser (no API key), in deliberately different layouts to show format normalization:
   - `Sample_PO_2026.csv`: ERP export, `Line_No, Item_SKU, Product_Description, Order_Qty, Unit_Cost, Line_Total`
-  - `Sample_Vendor_Invoice.pdf`: real text PDF (jsPDF), `Description of Goods | Catalog # | Billed Units | Rate ($) | Extended Amount`, with vendor header, Net 30 terms, Bill To / Ship To, reworded descriptions, a $2 price hike and an unapproved $45 Fuel & Freight Surcharge
-  - `Sample_Alt_Invoice.xlsx`: packing slip, `Amount | Qty_Shipped | Item_Name | Part_Code | Price_Each`, header on row 5 under letterhead rows
-
-  If AI extraction is unavailable (offline, no key, rate-limited), the sample PDF is recognized by an ID in its PDF metadata and loads its known contents, labeled "offline sample fallback". Other PDFs always need Gemini.
+  - `Sample_Vendor_Invoice.xlsx`: vendor packing slip, `Amount | Qty_Shipped | Item_Name | Part_Code | Price_Each`, header on row 5 under letterhead rows, with live formulas
 - **Dual dropzones** for the PO and vendor invoice: `.csv` (PapaParse) and `.xlsx/.xls` (SheetJS) are parsed in the browser; `.pdf/.txt` go to `/api/parse-document` (Gemini 2.5 Flash + JSON Schema structured output).
-- **Reconciliation engine** (`src/lib/reconcile.ts`): integer-cent math, fuzzy SKU/description matching, four discrepancy types (`PRICE_VARIANCE`, `QTY_OVERBILLED`, `UNORDERED_FEE`, `TAX_MISMATCH`), and a $ or % tolerance that switches between `APPROVED FOR PAYMENT` and `HOLD FOR REVIEW` in real time.
+- **Reconciliation engine** (`src/lib/reconcile.ts`): integer-cent math, fuzzy SKU/description matching, discrepancy types (`PRICE_VARIANCE`, `QTY_OVERBILLED`, `QTY_SHORT`, `AMOUNT_MISMATCH`, `UNORDERED_FEE`, `TAX_MISMATCH`), per-line field codes, and a $ or % tolerance that switches between `AUTO-APPROVED` and `HOLD FOR REVIEW` in real time.
 - **Outputs**: KPI cards, filterable line-item table, a vendor dispute email (copy), a reconciliation CSV download and Excel-ready TSV.
 
 ## Develop

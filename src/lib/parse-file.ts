@@ -68,34 +68,8 @@ export async function parseDocumentFile(file: File, kind: DocumentKind, onStage?
       return json.document;
     }
     const message = json?.error || (res ? `Extraction failed (HTTP ${res.status}).` : "Couldn't reach the extraction service (offline?).");
-    // Service unavailable (offline, no API key, rate-limited, upstream error): PO Lens's
-    // own sample PDFs still load, clearly labeled. Never applies to other PDFs.
-    const unavailable = !res || res.status === 429 || res.status >= 500;
-    if (unavailable) {
-      const fallback = await sampleFallback(file, kind, message);
-      if (fallback) return fallback;
-    }
     throw new Error(message);
   }
 
   throw new Error("Unsupported file type. Use PDF, XLSX, XLS or CSV.");
-}
-
-async function sampleFallback(file: File, kind: DocumentKind, reason: string): Promise<DocumentData | null> {
-  const [{ readSampleTag }, { SCENARIOS, getScenario }] = await Promise.all([import("./sample-files"), import("./scenarios")]);
-  const tag = readSampleTag(new Uint8Array(await file.arrayBuffer()));
-  if (!tag || !SCENARIOS.some((s) => s.id === tag.scenarioId)) return null;
-  if (tag.kind !== kind) {
-    throw new Error(`This is the sample ${tag.kind === "INVOICE" ? "vendor invoice" : "purchase order"}. Drop it in the ${tag.kind === "INVOICE" ? "Vendor Invoice" : "Purchase Order"} slot.`);
-  }
-  const s = getScenario(tag.scenarioId as (typeof SCENARIOS)[number]["id"]);
-  const doc = kind === "PO" ? s.po : s.invoice;
-  return {
-    ...doc,
-    source: "pdf-sample",
-    fileName: file.name,
-    warnings: [
-      `AI extraction unavailable (${reason}) Recognized this PO Lens sample PDF by its embedded ID and loaded its known contents instead. Other PDFs need the AI service.`,
-    ],
-  };
 }

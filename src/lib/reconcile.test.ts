@@ -177,42 +177,34 @@ describe("reconcile()", () => {
 });
 
 describe("demo scenarios", () => {
-  it("A: $20 price creep + $45 fuel surcharge, tolerance clears only the price", () => {
-    const { po, invoice } = getScenario("A");
+  it("Hold for Review: price creep, over-billed qty and an unapproved surcharge", () => {
+    const { po, invoice } = getScenario("hold");
     const strict = reconcile(po, invoice);
     expect(strict.status).toBe("HOLD_FOR_REVIEW");
     expect(byType(strict.lines, "PRICE_VARIANCE").map((d) => d.amountCents)).toEqual([2000]);
+    expect(byType(strict.lines, "QTY_OVERBILLED").map((d) => d.amountCents)).toEqual([7500]);
     expect(byType(strict.lines, "UNORDERED_FEE").map((d) => d.amountCents)).toEqual([4500]);
     expect(byType(strict.lines, "TAX_MISMATCH")).toHaveLength(0);
-    expect(strict.flaggedLineCount).toBe(2);
-    // Field codes: price creep on the drill, unordered surcharge; nothing else.
-    const coded = strict.lines.filter((l) => l.fields.length).map((l) => l.fields);
-    expect(coded).toEqual([["PRICE", "AMT"], ["UNORDERED", "AMT"]]);
+    expect(strict.flaggedLineCount).toBe(3);
     // Every invoice line found its PO line despite reworded SKUs/descriptions.
     expect(strict.lines.filter((l) => l.matchType === "UNMATCHED_INVOICE" && l.kind === "ITEM")).toHaveLength(0);
+    const coded = strict.lines.filter((l) => l.fields.length).map((l) => l.fields);
+    expect(coded).toEqual([["PRICE", "AMT"], ["QTY", "AMT"], ["UNORDERED", "AMT"]]);
 
+    // A $20 tolerance clears only the price creep.
     const loose = reconcile(po, invoice, { mode: "amount", value: 20 });
-    expect(loose.flaggedLineCount).toBe(1);
+    expect(loose.flaggedLineCount).toBe(2);
     expect(loose.status).toBe("HOLD_FOR_REVIEW");
-    expect(reconcile(po, invoice, { mode: "amount", value: 25 }).status).toBe("HOLD_FOR_REVIEW");
   });
 
-  it("B: bills 20 units that never arrived", () => {
-    const { po, invoice } = getScenario("B");
-    const r = reconcile(po, invoice);
-    expect(r.status).toBe("HOLD_FOR_REVIEW");
-    expect(byType(r.lines, "QTY_OVERBILLED").map((d) => d.amountCents)).toEqual([49200]);
-    // Net variance includes the 6.25% sales tax on the unreceived goods.
-    expect(r.totals.netVarianceCents).toBe(49200 + Math.round(49200 * 0.0625));
-  });
-
-  it("C: clean three-way match auto-approves with zero variance", () => {
-    const { po, invoice } = getScenario("C");
+  it("Auto-Approved: clean three-way match with zero variance", () => {
+    const { po, invoice } = getScenario("approved");
     const r = reconcile(po, invoice);
     expect(r.status).toBe("APPROVED_FOR_PAYMENT");
     expect(r.totals.netVarianceCents).toBe(0);
     expect(r.totals.invoiceTotalCents).toBe(r.totals.poTotalCents);
     expect(r.discrepancyLineCount).toBe(0);
     expect(r.lines.flatMap((l) => l.fields)).toEqual([]);
+    expect(po.lineItems.every((l) => l.receivedQty === l.qty)).toBe(true);
   });
 });

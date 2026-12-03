@@ -76,7 +76,7 @@ export function resultToRows(result: DiscrepancyResult, po: DocumentData, invoic
   rows.push(["", "", "", "", "", "", "Invoice total", "", "", "", "", "", "", dollars(t.invoiceTotalCents)]);
   rows.push(["", "", "", "", "", "", "Supported by PO + receiving", "", "", "", "", "", "", dollars(t.supportedTotalCents)]);
   rows.push(["", "", "", "", "", "", "Net variance", "", "", "", "", "", "", "", dollars(t.netVarianceCents)]);
-  rows.push(["", "", "", "", "", "", "Decision", "", "", "", "", "", "", "", "", "", result.status === "APPROVED_FOR_PAYMENT" ? "APPROVED FOR PAYMENT" : "HOLD FOR REVIEW"]);
+  rows.push(["", "", "", "", "", "", "Decision", "", "", "", "", "", "", "", "", "", result.status === "APPROVED_FOR_PAYMENT" ? "AUTO-APPROVED" : "HOLD FOR REVIEW"]);
   return rows;
 }
 

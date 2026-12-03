@@ -19,7 +19,6 @@ const SOURCE_LABEL: Record<DocumentData["source"], string> = {
   csv: "CSV · parsed in browser",
   xlsx: "Excel · parsed in browser",
   pdf: "PDF · AI-extracted",
-  "pdf-sample": "PDF · offline sample fallback",
   text: "Text · AI-extracted",
 };
 
@@ -124,7 +123,7 @@ export function Dropzone({
         <div className="mt-3 flex flex-1 flex-col">
           <div className="flex items-center gap-2.5">
             <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600">
-              {doc.source === "pdf" || doc.source === "pdf-sample" || doc.source === "text" ? <FileText className="size-4.5" /> : <FileSpreadsheet className="size-4.5" />}
+              {doc.source === "pdf" || doc.source === "text" ? <FileText className="size-4.5" /> : <FileSpreadsheet className="size-4.5" />}
             </span>
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold text-slate-900">{doc.documentNumber || doc.fileName || "Untitled document"}</div>

@@ -5,7 +5,7 @@ import * as XLSX from "xlsx";
 import { fromExtracted, parseNumber, parseTable, type Cell } from "./normalize";
 import { disputeEmail } from "./outputs";
 import { reconcile } from "./reconcile";
-import { altInvoiceRows, buildAltInvoiceXlsx, buildInvoicePdf, poErpRows, readSampleTag } from "./sample-files";
+import { altInvoiceRows, buildAltInvoiceXlsx, poErpRows } from "./sample-files";
 import { SCENARIOS } from "./scenarios";
 
 /** Write rows to a real .xlsx and read them back the way the browser does. */
@@ -42,7 +42,7 @@ describe("sample files", () => {
     expect(ws["A6"].v).toBe(620);
     expect(ws["A13"].f).toBe("SUM(A6:A11)");
     expect(ws["A14"].f).toBe("ROUND(SUM(A6:A10)*0.0825,2)");
-    expect(ws["A14"].v).toBe(319.16);
+    expect(ws["A14"].v).toBe(325.35);
   });
 
   describe("edited quantities (re-uploaded sample XLSX)", () => {
@@ -125,8 +125,8 @@ describe("sample files", () => {
 
       it("an edit to line 1 leaves the clean lines without codes", async () => {
         const lines = await edit({ amount: 700 });
-        const glv = lines.find((l) => l.po?.sku === "GLV-NIT-L")!;
-        expect(glv.fields).toEqual([]);
+        const clean = lines.find((l) => l.po?.sku === "SAF-GLS-CLR")!;
+        expect(clean.fields).toEqual([]);
       });
     });
 
@@ -134,18 +134,6 @@ describe("sample files", () => {
       const { doc } = await reupload("about forty");
       expect(doc.warnings?.[0]).toMatch(/quantity "about forty" isn't a number; derived 50 from total ÷ unit price\. Please verify/);
     });
-  });
-
-  it("generates a text-based vendor PDF carrying the sample tag", async () => {
-    const bytes = new Uint8Array(await buildInvoicePdf(A.invoice, A.po.documentNumber, "A"));
-    // PDF string literals escape parentheses, e.g. (Rate \(\$\)) Tj
-    const text = new TextDecoder("latin1").decode(bytes).replace(/\\([()\\])/g, "$1");
-    expect(text.startsWith("%PDF-")).toBe(true);
-    for (const s of ["Description of Goods", "Catalog #", "Billed Units", "Rate ($)", "Extended Amount", "Pro Widget - Black", "Fuel & Freight Surcharge", "Net 30", "BILL TO", "SHIP TO"]) {
-      expect(text).toContain(s);
-    }
-    expect(readSampleTag(bytes)).toEqual({ scenarioId: "A", kind: "INVOICE" });
-    expect(readSampleTag(new TextEncoder().encode("%PDF-1.4 nothing here"))).toBeNull();
   });
 });
 
@@ -234,7 +222,7 @@ describe("parseTable", () => {
     const read = XLSX.read(XLSX.write(wb, { type: "array", bookType: "xlsx" }), { type: "array", cellDates: true, dense: true });
     const rows = XLSX.utils.sheet_to_json<Cell[]>(read.Sheets["PO"], { header: 1, defval: "", raw: true, blankrows: true });
     const { doc } = parseTable(rows, "PO", "xlsx");
-    expect(doc.lineItems[0]).toMatchObject({ sku: "STR-18-80G", qty: 100, receivedQty: 80, unitPrice: 24.6 });
+    expect(doc.lineItems[0]).toMatchObject({ sku: "BRK-COF-2LB", qty: 24, receivedQty: 24, unitPrice: 21.5 });
     expect(reconcile(doc, s.invoice).totals).toEqual(reconcile(s.po, s.invoice).totals);
   });
 
@@ -271,10 +259,10 @@ describe("disputeEmail", () => {
     const email = disputeEmail(r, s.po, s.invoice)!;
     expect(email.body).toContain("Fuel & Freight Surcharge");
     expect(email.body).not.toContain("DRV-IMP20V");
-    expect(email.subject).toContain("$45.00");
+    expect(email.subject).toContain("$126.19"); // $45 surcharge + $75 over-billed gloves + 8.25% tax on the $75
     const strict = disputeEmail(reconcile(s.po, s.invoice), s.po, s.invoice)!;
-    expect(strict.subject).toContain("$66.65"); // $20 + $45 + 8.25% tax on the $20
+    expect(strict.subject).toContain("$147.84"); // $20 + $75 + $45 + 8.25% tax on $95 of goods
     expect(strict.body).toContain("Undisputed balance: $4,166.11");
-    expect(disputeEmail(reconcile(SCENARIOS[2].po, SCENARIOS[2].invoice), SCENARIOS[2].po, SCENARIOS[2].invoice)).toBeNull();
+    expect(disputeEmail(reconcile(SCENARIOS[1].po, SCENARIOS[1].invoice), SCENARIOS[1].po, SCENARIOS[1].invoice)).toBeNull();
   });
 });

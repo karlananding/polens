@@ -11,6 +11,8 @@ import {
   PlayCircle,
   RotateCcw,
   ScanSearch,
+  ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   TrendingUp,
@@ -66,7 +68,7 @@ export function PoLensApp() {
       if (kind === "PO") setPo(doc);
       else setInvoice(doc);
       setScenarioId(null);
-      if (ai && doc.source !== "pdf-sample") setAiSeconds((Date.now() - startedAt) / 1000);
+      if (ai) setAiSeconds((Date.now() - startedAt) / 1000);
       setDrop((d) => ({ ...d, [kind]: { busy: false, ai: false } }));
     } catch (err) {
       setDrop((d) => ({ ...d, [kind]: { busy: false, ai: false, error: err instanceof Error ? err.message : String(err) } }));
@@ -138,13 +140,13 @@ export function PoLensApp() {
             </div>
             <a href="#docs-title" className="btn-secondary text-xs">
               <Download className="size-3.5" aria-hidden />
-              Sample files: CSV · PDF · XLSX
+              Sample files: CSV · XLSX
             </a>
           </div>
-          <div className="grid gap-3 md:grid-cols-3" role="radiogroup" aria-label="Demo scenario">
+          <div className="grid gap-3 md:grid-cols-2" role="radiogroup" aria-label="Demo scenario">
             {SCENARIOS.map((s) => {
               const active = scenarioId === s.id;
-              const clean = s.id === "C";
+              const clean = s.id === "approved";
               return (
                 <button
                   key={s.id}
@@ -159,19 +161,17 @@ export function PoLensApp() {
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className={cx("grid size-6 place-items-center rounded-md text-xs font-bold", active ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600")}>
-                      {s.id}
-                    </span>
                     <span
                       className={cx(
-                        "rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset",
+                        "grid size-7 place-items-center rounded-md ring-1 ring-inset",
                         clean ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-rose-50 text-rose-700 ring-rose-200",
                       )}
                     >
-                      {s.expected}
+                      {clean ? <ShieldCheck className="size-4" aria-hidden /> : <ShieldAlert className="size-4" aria-hidden />}
                     </span>
+                    <span className="truncate text-[11px] text-slate-400">{s.po.vendor}</span>
                   </div>
-                  <div className="mt-2.5 text-sm font-semibold text-slate-900">Scenario {s.id}: {s.title}</div>
+                  <div className="mt-2.5 text-sm font-semibold text-slate-900">{s.title}</div>
                   <div className="mt-0.5 text-xs text-slate-500">{s.tagline}</div>
                 </button>
               );
@@ -184,7 +184,7 @@ export function PoLensApp() {
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 id="docs-title" className="scroll-mt-40 text-sm font-semibold text-slate-900">
-                Documents {scenarioId ? <span className="font-normal text-slate-500">· Scenario {scenarioId} loaded</span> : po || invoice ? <span className="font-normal text-slate-500">· Custom</span> : null}
+                Documents {scenarioId ? <span className="font-normal text-slate-500">· {SCENARIOS.find((s) => s.id === scenarioId)?.title} demo loaded</span> : po || invoice ? <span className="font-normal text-slate-500">· Custom</span> : null}
               </h2>
               <p className="text-xs text-slate-500">Upload your own PO and vendor invoice to replace either side. CSV/XLSX stay in your browser.</p>
             </div>
@@ -261,7 +261,7 @@ export function PoLensApp() {
             <FileWarning className="size-8 text-slate-300" aria-hidden />
             <h2 className="mt-3 text-sm font-semibold text-slate-900">{po || invoice ? `Add the ${po ? "vendor invoice" : "purchase order"} to reconcile` : "Load a scenario or upload both documents"}</h2>
             <p className="mt-1 max-w-md text-xs text-slate-500">
-              Pick a demo scenario above, or download the sample CSVs and drop them into the PO and invoice slots to test the real upload path.
+              Pick a demo scenario above, or download the sample CSV and XLSX and drop them into the PO and invoice slots to test the real upload path.
             </p>
           </section>
         )}
@@ -298,7 +298,7 @@ function StatusBadge({ approved, size = "lg" }: { approved: boolean; size?: "sm"
       )}
     >
       <Icon className={size === "lg" ? "size-4" : "size-3.5"} aria-hidden />
-      {approved ? "Approved for payment" : "Hold for review"}
+      {approved ? "Auto-approved" : "Hold for review"}
     </span>
   );
 }

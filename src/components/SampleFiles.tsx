@@ -1,15 +1,15 @@
 "use client";
 
-import { Download, FileSpreadsheet, FileText, Loader2, Shuffle, Table2 } from "lucide-react";
+import { Download, FileSpreadsheet, Loader2, Shuffle, Table2 } from "lucide-react";
 import { useState } from "react";
 import { downloadBlob, downloadText, toCsv } from "@/lib/csv";
-import { buildAltInvoiceXlsx, buildInvoicePdf, poErpRows } from "@/lib/sample-files";
-import { getScenario } from "@/lib/scenarios";
+import { buildAltInvoiceXlsx, poErpRows } from "@/lib/sample-files";
+import { DEFAULT_SCENARIO, getScenario } from "@/lib/scenarios";
 import { cx } from "./ui";
 
-type FileId = "po" | "pdf" | "xlsx";
+type FileId = "po" | "xlsx";
 
-const FILES: { id: FileId; label: string; name: string; slot: string; columns: string; note?: string; icon: typeof FileText; tint: string }[] = [
+const FILES: { id: FileId; label: string; name: string; slot: string; columns: string; note?: string; icon: typeof Table2; tint: string }[] = [
   {
     id: "po",
     label: "Download Sample PO (.csv)",
@@ -21,40 +21,29 @@ const FILES: { id: FileId; label: string; name: string; slot: string; columns: s
     tint: "text-emerald-700 bg-emerald-50 ring-emerald-200",
   },
   {
-    id: "pdf",
-    label: "Download Vendor Invoice (.pdf)",
-    name: "Sample_Vendor_Invoice.pdf",
-    slot: "Invoice slot",
-    columns: "Description of Goods · Catalog # · Billed Units · Rate ($) · Extended Amount",
-    note: "Vendor-printed PDF, read by Gemini",
-    icon: FileText,
-    tint: "text-rose-700 bg-rose-50 ring-rose-200",
-  },
-  {
     id: "xlsx",
-    label: "Download Alt Invoice (.xlsx)",
-    name: "Sample_Alt_Invoice.xlsx",
+    label: "Download Sample Invoice (.xlsx)",
+    name: "Sample_Vendor_Invoice.xlsx",
     slot: "Invoice slot",
     columns: "Amount · Qty_Shipped · Item_Name · Part_Code · Price_Each",
-    note: "Packing slip, header on row 5",
+    note: "Vendor packing slip, letterhead rows, header on row 5",
     icon: FileSpreadsheet,
     tint: "text-sky-700 bg-sky-50 ring-sky-200",
   },
 ];
 
-/** The downloadable set is always Scenario A (Apex Industrial Supply Co.). */
+/** The downloadable set is the Hold for Review demo (Apex Industrial Supply Co.). Built in the browser, no API key. */
 export function SampleFiles() {
   const [busy, setBusy] = useState<FileId | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const download = async (id: FileId) => {
-    const { po, invoice } = getScenario("A");
+    const { po, invoice } = getScenario(DEFAULT_SCENARIO);
     setBusy(id);
     setError(null);
     try {
       if (id === "po") downloadText("Sample_PO_2026.csv", toCsv(poErpRows(po)));
-      if (id === "pdf") downloadBlob("Sample_Vendor_Invoice.pdf", new Blob([await buildInvoicePdf(invoice, po.documentNumber, "A")], { type: "application/pdf" }));
-      if (id === "xlsx") downloadBlob("Sample_Alt_Invoice.xlsx", await buildAltInvoiceXlsx(invoice, po.documentNumber));
+      if (id === "xlsx") downloadBlob("Sample_Vendor_Invoice.xlsx", await buildAltInvoiceXlsx(invoice, po.documentNumber));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't generate the sample file.");
     } finally {
@@ -67,11 +56,11 @@ export function SampleFiles() {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">Test the real upload path</h3>
-          <p className="text-xs text-slate-500">Sample files for Scenario A (Apex Industrial Supply Co.). Download, then drop them into the slots below.</p>
+          <p className="text-xs text-slate-500">Files behind the Hold for Review demo (Apex Industrial Supply Co.). Download, edit if you like, then drop them into the slots below. Parsed entirely in your browser.</p>
         </div>
       </div>
 
-      <div className="mt-3 grid gap-2.5 md:grid-cols-3">
+      <div className="mt-3 grid gap-2.5 md:grid-cols-2">
         {FILES.map((f) => {
           const Icon = f.icon;
           return (
@@ -100,7 +89,7 @@ export function SampleFiles() {
       <p className="mt-3 flex items-start gap-2 rounded-lg bg-white/70 px-3 py-2 text-xs text-slate-600 ring-1 ring-slate-200">
         <Shuffle className="mt-0.5 size-3.5 shrink-0 text-indigo-600" aria-hidden />
         <span>
-          Notice how the Sample PO (.csv) and Vendor Invoice (.pdf) use completely different column orders, naming conventions, and file formats.{" "}
+          Notice how the Sample PO (.csv) and Sample Invoice (.xlsx) use different column orders, column names and file formats, and the invoice opens with letterhead rows.{" "}
           <strong className="font-semibold text-slate-900">PO Lens automatically normalizes both.</strong>
         </span>
       </p>

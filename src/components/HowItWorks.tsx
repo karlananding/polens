@@ -22,7 +22,7 @@ const STEPS = [
   {
     icon: Scale,
     title: "4. Tolerance & decision",
-    body: "Each discrepancy is compared with your tolerance: a fixed dollar amount, or a percent of the PO line value (of the PO total for unordered charges). If any finding exceeds it, the invoice is set to HOLD FOR REVIEW; otherwise it is APPROVED FOR PAYMENT. Moving the slider recalculates instantly.",
+    body: "Each discrepancy is compared with your tolerance: a fixed dollar amount, or a percent of the PO line value (of the PO total for unordered charges). If any finding exceeds it, the invoice is set to HOLD FOR REVIEW; otherwise it is AUTO-APPROVED for payment. Moving the slider recalculates instantly.",
   },
   {
     icon: UserCheck,
