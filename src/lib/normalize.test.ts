@@ -78,11 +78,56 @@ describe("sample files", () => {
       expect((await reupload("1,000")).doc.lineItems[0].qty).toBe(1000);
     });
 
-    it("stale Amount after a qty edit is called out, qty still wins", async () => {
+    it("stale Amount after a qty edit is called out: AMOUNT_MISMATCH, qty still wins", async () => {
       const { doc, line } = await reupload(45);
       expect(doc.lineItems[0].qty).toBe(45);
       expect(doc.warnings?.[0]).toMatch(/stated total \$620\.00 ≠ 45 × \$12\.4/);
-      expect(line.status).toBe("SHORT_BILLED");
+      expect(line.status).toBe("FLAGGED");
+      expect(line.discrepancies.map((d) => d.type).sort()).toEqual(["AMOUNT_MISMATCH", "QTY_SHORT"]);
+      expect(line.fields).toEqual(["QTY", "AMT"]);
+    });
+
+    describe("field codes for a single edited cell on line 1 (50 @ $12.40 = $620.00)", () => {
+      async function edit(cells: { qty?: number; price?: number; amount?: number }) {
+        const blob = await buildAltInvoiceXlsx(A.invoice, A.po.documentNumber);
+        const wb = XLSX.read(new Uint8Array(await blob.arrayBuffer()), { type: "array" });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        if (cells.qty !== undefined) ws["B6"] = { t: "n", v: cells.qty };
+        if (cells.price !== undefined) ws["E6"] = { t: "n", v: cells.price };
+        if (cells.amount !== undefined) ws["A6"] = { t: "n", v: cells.amount };
+        const doc = parseTable(xlsxRoundTrip(XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: true, blankrows: true })), "INVOICE", "xlsx").doc;
+        return reconcile(A.po, doc).lines;
+      }
+
+      it("untouched file: line 1 has no field codes", async () => {
+        expect((await edit({}))[0].fields).toEqual([]);
+      });
+
+      it("Amount only → AMT", async () => {
+        const [l] = await edit({ amount: 700 });
+        expect(l.fields).toEqual(["AMT"]);
+        expect(l.status).toBe("FLAGGED");
+        expect(l.diffs.statedVsComputedCents).toBe(8000);
+      });
+
+      it("Qty (recalculated) → QTY + AMT", async () => {
+        const [l] = await edit({ qty: 55, amount: 55 * 12.4 });
+        expect(l.fields).toEqual(["QTY", "AMT"]);
+        expect(l.diffs.qty).toBe(5);
+      });
+
+      it("Unit price (recalculated) → PRICE + AMT", async () => {
+        const [l] = await edit({ price: 12.9, amount: 50 * 12.9 });
+        expect(l.fields).toEqual(["PRICE", "AMT"]);
+        expect(l.diffs.price).toBeCloseTo(0.5, 6);
+        expect(l.diffs.amountCents).toBe(2500);
+      });
+
+      it("an edit to line 1 leaves the clean lines without codes", async () => {
+        const lines = await edit({ amount: 700 });
+        const glv = lines.find((l) => l.po?.sku === "GLV-NIT-L")!;
+        expect(glv.fields).toEqual([]);
+      });
     });
 
     it("an unreadable qty is never silently defaulted", async () => {

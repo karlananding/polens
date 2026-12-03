@@ -213,7 +213,7 @@ export function parseTable(rows: Cell[][], kind: DocumentKind, source: DocumentS
     }
     const looksLikeFee = /fee|freight|shipping|charge/i.test(typeText) || (FEE_RE.test(label) && (!sku || (qty ?? 1) <= 1) && received === null);
     if (looksLikeFee) {
-      if (amount !== null && amount !== 0) fees.push({ id: `f${fees.length + 1}`, label, type: classifyFee(label), amount: round2(amount) });
+      if (amount !== null && amount !== 0) fees.push({ id: `f${fees.length + 1}`, label, type: classifyFee(label), amount: round2(amount), ...(sku && sku !== label ? { code: sku } : {}) });
       return;
     }
 

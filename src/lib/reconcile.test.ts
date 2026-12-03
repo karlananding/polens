@@ -185,6 +185,9 @@ describe("demo scenarios", () => {
     expect(byType(strict.lines, "UNORDERED_FEE").map((d) => d.amountCents)).toEqual([4500]);
     expect(byType(strict.lines, "TAX_MISMATCH")).toHaveLength(0);
     expect(strict.flaggedLineCount).toBe(2);
+    // Field codes: price creep on the drill, unordered surcharge; nothing else.
+    const coded = strict.lines.filter((l) => l.fields.length).map((l) => l.fields);
+    expect(coded).toEqual([["PRICE", "AMT"], ["UNORDERED", "AMT"]]);
     // Every invoice line found its PO line despite reworded SKUs/descriptions.
     expect(strict.lines.filter((l) => l.matchType === "UNMATCHED_INVOICE" && l.kind === "ITEM")).toHaveLength(0);
 
@@ -210,5 +213,6 @@ describe("demo scenarios", () => {
     expect(r.totals.netVarianceCents).toBe(0);
     expect(r.totals.invoiceTotalCents).toBe(r.totals.poTotalCents);
     expect(r.discrepancyLineCount).toBe(0);
+    expect(r.lines.flatMap((l) => l.fields)).toEqual([]);
   });
 });

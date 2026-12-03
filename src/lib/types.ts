@@ -34,6 +34,8 @@ export interface Fee {
   type: FeeType;
   /** Dollars. */
   amount: number;
+  /** Charge code printed on the document (e.g. "FUEL-SUR"), if any. */
+  code?: string;
 }
 
 export interface DocumentData {
@@ -54,7 +56,10 @@ export interface DocumentData {
   warnings?: string[];
 }
 
-export type DiscrepancyType = "PRICE_VARIANCE" | "QTY_OVERBILLED" | "QTY_SHORT" | "UNORDERED_FEE" | "TAX_MISMATCH";
+export type DiscrepancyType = "PRICE_VARIANCE" | "QTY_OVERBILLED" | "QTY_SHORT" | "AMOUNT_MISMATCH" | "UNORDERED_FEE" | "TAX_MISMATCH";
+
+/** Compact field codes shown in Findings and used to highlight table cells. */
+export type FieldFlag = "QTY" | "PRICE" | "AMT" | "UNORDERED" | "MISSING";
 
 export interface Discrepancy {
   type: DiscrepancyType;
@@ -86,6 +91,8 @@ export interface LineSide {
   unitPrice: number;
   totalCents: number;
   receivedQty?: number;
+  /** Line amount printed on the document, when it was read from one. */
+  statedTotalCents?: number;
 }
 
 export interface ReconciledLine {
@@ -100,6 +107,10 @@ export interface ReconciledLine {
   varianceCents: number;
   discrepancies: Discrepancy[];
   status: LineStatus;
+  /** Mismatched fields, derived purely from the parsed numbers. */
+  fields: FieldFlag[];
+  /** Invoice − PO differences for the table (undefined when a side is missing). */
+  diffs: { qty?: number; price?: number; amountCents?: number; qtyVsReceived?: number; varianceVsAmountCents?: number; statedVsComputedCents?: number };
 }
 
 export type ToleranceMode = "amount" | "percent";
