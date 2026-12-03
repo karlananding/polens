@@ -103,3 +103,18 @@ export function SectionTitle({ icon, title, hint, children }: { icon: ReactNode;
     </div>
   );
 }
+
+/** PO Lens mark: two overlapping sheets (PO + invoice) with a verification check. Same artwork as app/icon.svg. */
+export function BrandMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 32 32" className={className} aria-hidden focusable="false">
+      <rect width="32" height="32" rx="7.5" fill="#0f2f45" />
+      <rect x="6" y="5.5" width="13" height="16.5" rx="2" fill="#2dd4bf" fillOpacity=".38" />
+      <path d="M9 9.5h7M9 12.5h7M9 15.5h4.5" stroke="#99f6e4" strokeOpacity=".75" strokeWidth="1.4" strokeLinecap="round" />
+      <rect x="11" y="10" width="13.5" height="17" rx="2" fill="#fff" />
+      <path d="M13.8 14.5h7.9M13.8 17.5h7.9M13.8 20.5h4.4" stroke="#0f2f45" strokeOpacity=".38" strokeWidth="1.4" strokeLinecap="round" />
+      <circle cx="23.5" cy="23.5" r="6" fill="#10b981" stroke="#0f2f45" strokeWidth="1.8" />
+      <path d="m20.9 23.6 1.8 1.8 3.4-3.6" fill="none" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}

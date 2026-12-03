@@ -10,7 +10,6 @@ import {
   ListChecks,
   PlayCircle,
   RotateCcw,
-  ScanSearch,
   ShieldAlert,
   ShieldCheck,
   TrendingUp,
@@ -25,7 +24,8 @@ import { HowItWorks } from "./HowItWorks";
 import { LineTable } from "./LineTable";
 import { SampleFiles } from "./SampleFiles";
 import { AccountingExport, DisputeEmail } from "./Outputs";
-import { cx, formatUsd } from "./ui";
+import { TermsOfService } from "./TermsOfService";
+import { BrandMark, cx, formatUsd } from "./ui";
 
 const initial = getScenario(DEFAULT_SCENARIO);
 
@@ -36,6 +36,8 @@ export function PoLensApp() {
   const [drop, setDrop] = useState<Record<DocumentKind, DropState>>({ PO: { busy: false, ai: false }, INVOICE: { busy: false, ai: false } });
   const [howOpen, setHowOpen] = useState(false);
   const closeHow = useCallback(() => setHowOpen(false), []);
+  const [termsOpen, setTermsOpen] = useState(false);
+  const closeTerms = useCallback(() => setTermsOpen(false), []);
 
   const result = useMemo(() => (po && invoice ? reconcile(po, invoice) : null), [po, invoice]);
   const busy = drop.PO.busy || drop.INVOICE.busy;
@@ -79,7 +81,7 @@ export function PoLensApp() {
         <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
           <a href="https://gunukim.com" className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900">
             <ArrowLeft className="size-3.5" aria-hidden />
-            Portfolio (gunukim.com)
+            gunukim.com
           </a>
           <button
             type="button"
@@ -95,9 +97,7 @@ export function PoLensApp() {
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/85 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <span className="grid size-9 place-items-center rounded-lg bg-indigo-600 text-white shadow-sm">
-              <ScanSearch className="size-5" aria-hidden />
-            </span>
+            <BrandMark className="size-9 shrink-0 drop-shadow-sm" />
             <div className="leading-tight">
               <h1 className="text-base font-semibold tracking-tight">PO Lens</h1>
               <p className="text-xs text-slate-500">B2B Purchase Order &amp; Invoice Guard</p>
@@ -212,19 +212,24 @@ export function PoLensApp() {
       <footer className="mt-auto border-t border-slate-200 bg-white">
         <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 px-4 py-6 sm:flex-row sm:items-start sm:justify-between sm:px-6">
           <div className="flex flex-col gap-1">
-            <p className="text-sm text-slate-600">© 2026 PO Lens by Gunu Kim. Original UI, workflow architecture, and code are proprietary.</p>
-            <p className="max-w-3xl text-xs text-slate-400">
-              Portfolio demonstration. All sample companies, documents and amounts are fictional. Outputs are decision support only and require review by a qualified
-              accounting professional before any payment is released or withheld (human-in-the-loop governance).
+            <p className="text-sm text-slate-600">© 2026 Gunu Kim. All rights reserved.</p>
+            <p className="max-w-3xl text-xs leading-relaxed text-slate-400">
+              PO Lens is an independent portfolio demonstration built by Gunu Kim to showcase operational workflow design. It is not a substitute for
+              certified accounting, ERP or audit systems, and comes with no warranty or liability for financial decisions. All sample data is fictional.
             </p>
           </div>
-          <a href="https://gunukim.com" className="shrink-0 self-start text-sm text-slate-600 underline decoration-slate-300 underline-offset-2 hover:text-slate-900">
-            gunukim.com
-          </a>
+          <button
+            type="button"
+            onClick={() => setTermsOpen(true)}
+            className="shrink-0 self-start text-sm text-slate-600 underline decoration-slate-300 underline-offset-2 hover:text-slate-900"
+          >
+            Terms of Service
+          </button>
         </div>
       </footer>
 
       <HowItWorks open={howOpen} onClose={closeHow} />
+      <TermsOfService open={termsOpen} onClose={closeTerms} />
     </div>
   );
 }
