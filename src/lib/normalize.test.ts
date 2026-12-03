@@ -262,3 +262,75 @@ describe("disputeEmail", () => {
     expect(disputeEmail(reconcile(SCENARIOS[1].po, SCENARIOS[1].invoice), SCENARIOS[1].po, SCENARIOS[1].invoice)).toBeNull();
   });
 });
+
+describe("summary / footer rows", () => {
+  // 15 line items; line 3 is 120 @ $45.00. With 120 → 100 the items sum to $22,560.00.
+  const ITEMS: [string, string, number, number][] = [
+    ["HX-100", "Hex Bolt M8 x 40 (box)", 10, 100], ["HX-110", "Hex Nut M8 (box)", 10, 110], ["FW-450", "Flat Washer M8 (box)", 120, 45],
+    ["SC-130", "Socket Cap Screw M6", 10, 130], ["AN-140", "Wedge Anchor 1/2in", 10, 140], ["TH-150", "Threaded Rod 3/8in x 6ft", 10, 150],
+    ["UB-160", "U-Bolt 2in Pipe", 10, 160], ["EB-170", "Eye Bolt 1/2in", 10, 170], ["TB-180", "Turnbuckle Hook/Eye", 10, 180],
+    ["CL-190", "Wire Rope Clip 3/8in", 10, 190], ["SH-100", "Shackle 5/8in", 10, 100], ["CH-250", "Proof Coil Chain 3/8in (ft)", 10, 250],
+    ["LW-003", "Lock Washer M8", 10, 3], ["CP-003", "Cotter Pin 1/8in", 10, 3], ["RV-120", "Pop Rivet Kit 3/16in", 10, 120],
+  ];
+
+  /** A vendor sheet as Excel saves it: formulas plus cached values, footer rows with no Part_Code. */
+  function excelSaved(editedQty: number, footer: (first: number, last: number, sum: number) => unknown[][]): Cell[][] {
+    const rows: unknown[][] = [["Northwind Fasteners Inc."], ["Invoice #: NWF-8812 | PO: PO-2026-2001"], [], ["Amount", "Qty_Shipped", "Item_Name", "Part_Code", "Price_Each"]];
+    const items = ITEMS.map(([sku, d, q, p]) => [sku, d, sku === "FW-450" ? editedQty : q, p] as const);
+    for (const [sku, d, q, p] of items) rows.push([q * p, q, d, sku, p]);
+    const sum = items.reduce((s, [, , q, p]) => s + q * p, 0);
+    rows.push([], ...footer(5, 4 + items.length, sum));
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    items.forEach((_, i) => ((ws[`A${5 + i}`] as { f?: string }).f = `B${5 + i}*E${5 + i}`));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Invoice");
+    const read = XLSX.read(XLSX.write(wb, { type: "array", bookType: "xlsx" }), { type: "array" });
+    return XLSX.utils.sheet_to_json<Cell[]>(read.Sheets[read.SheetNames[0]], { header: 1, defval: "", raw: true, blankrows: true });
+  }
+  const total = (d: { lineItems: { qty: number; unitPrice: number }[]; fees: { amount: number }[]; tax: number }) =>
+    Math.round(d.lineItems.reduce((s, l) => s + l.qty * l.unitPrice * 100, 0) + d.fees.reduce((s, f) => s + f.amount * 100, 0) + d.tax * 100) / 100;
+
+  it("ignores an INVOICE SUBTOTAL (15 LINE ITEMS) footer with a cached SUM", () => {
+    const doc = parseTable(excelSaved(100, (_f, _l, sum) => [[sum, "", "INVOICE SUBTOTAL (15 LINE ITEMS)", ""], [sum, "", "INVOICE TOTAL", ""]]), "INVOICE", "xlsx").doc;
+    expect(doc.lineItems).toHaveLength(15);
+    expect(doc.fees).toEqual([]);
+    expect(doc.lineItems.find((l) => l.sku === "FW-450")!.qty).toBe(100);
+    expect(total(doc)).toBe(22560);
+  });
+
+  it.each([
+    "Sub-Total", "sub total", "Merchandise Subtotal", "Grand Total", "TOTAL", "Balance Due", "Amount Due", "Order Summary", "Invoice Subtotal (all lines)",
+  ])("skips a %s footer row with no SKU", (label) => {
+    const doc = parseTable(excelSaved(120, (_f, _l, sum) => [[sum, "", label, ""]]), "INVOICE", "xlsx").doc;
+    expect(doc.lineItems).toHaveLength(15);
+    expect(total(doc)).toBe(23460);
+  });
+
+  it("skips a keyword label sitting in another column", () => {
+    const doc = parseTable(excelSaved(120, (_f, _l, sum) => [[sum, "Subtotal", "", ""]]), "INVOICE", "xlsx").doc;
+    expect(doc.lineItems).toHaveLength(15);
+  });
+
+  it("skips an unlabeled SKU-less row whose amount equals the preceding items", () => {
+    const doc = parseTable(excelSaved(120, (_f, _l, sum) => [[sum, "", "15 line items", ""]]), "INVOICE", "xlsx").doc;
+    expect(doc.lineItems).toHaveLength(15);
+    expect(doc.warnings?.some((w) => /footer/i.test(w))).toBe(true);
+  });
+
+  it("still reads tax rows as tax, and real products named like totals", () => {
+    const doc = parseTable(
+      excelSaved(120, (_f, _l, sum) => [
+        [12.5, 1, "Total Control Thread Locker", "TL-242", 12.5],
+        [sum, "", "Subtotal", ""],
+        [1935.45, "", "Sales Tax (8.25%)", ""],
+        [sum + 12.5 + 1935.45, "", "Total incl. tax", ""],
+      ]),
+      "INVOICE",
+      "xlsx",
+    ).doc;
+    expect(doc.lineItems).toHaveLength(16);
+    expect(doc.lineItems.at(-1)!.sku).toBe("TL-242");
+    expect(doc.tax).toBe(1935.45);
+    expect(doc.taxRate).toBe(8.25);
+  });
+});

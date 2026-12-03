@@ -262,7 +262,7 @@ function Kpis({ result }: { result: ReturnType<typeof reconcile> }) {
           <StatusBadge approved={approved} />
         </div>
         <p className="mt-2.5 text-xs text-slate-500">
-          {approved ? "Exact match on every line: PO, receiving and invoice agree" : `${flagged} line${flagged === 1 ? "" : "s"} differ from the PO. Exact match required`}
+          {approved ? "Exact match on every line: PO, receiving and invoice agree" : `${flagged} ${flagged === 1 ? "line differs" : "lines differ"} from the PO. Exact match required`}
         </p>
       </div>
 

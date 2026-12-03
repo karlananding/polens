@@ -61,6 +61,10 @@ export function parseNumber(v: Cell): number | null {
 
 const SUMMARY_RE =
   /^((merchandise|product|goods|line|item|taxable)\s+)?(sub[\s-]?total|subtotal|grand total|total|invoice total|po total|order total|total due|amount due|balance( due)?|net total|merchandise total)\b/i;
+/** Totals that are never a line item or a tax line, wherever they appear in the label. */
+const STRONG_TOTAL_RE = /\b(sub[\s-]?total|invoice total|grand total|order total|po total|net total|total due|balance due|amount due|total\s+(incl|including|with|after)\b)/i;
+/** Footer keywords: a SKU-less row containing any of these in any text cell is a summary row. */
+const FOOTER_RE = /\b(sub[\s-]?total|total|balance due|amount due|summary)\b/i;
 const TAX_RE = /\b(sales\s*tax|tax|vat|gst|hst|use tax)\b/i;
 const FEE_RE = /\b(freight|shipping|delivery|fuel|surcharge|handling|s\s*&\s*h|restock|restocking|expedite|expedited|rush|pallet fee|liftgate|hazmat|service fee|processing fee|small order fee|fee)\b/i;
 
@@ -189,6 +193,8 @@ export function parseTable(rows: Cell[][], kind: DocumentKind, source: DocumentS
   const warnings: string[] = [];
   let tax = 0;
   let taxRate: number | undefined;
+  /** Running sum of parsed line items and fees, to catch unlabeled total rows. */
+  let runningCents = 0;
 
   clean.slice(headerRow + 1).forEach((r, offset) => {
     if (r.every((c) => c === "" || c === null || c === undefined)) return;
@@ -205,14 +211,29 @@ export function parseTable(rows: Cell[][], kind: DocumentKind, source: DocumentS
     const amount = total ?? (unitPrice !== null ? unitPrice * (qty ?? 1) : null);
     const rowNo = headerRow + offset + 2;
 
-    if (SUMMARY_RE.test(label) && !TAX_RE.test(label)) return;
-    if (/^tax$/i.test(typeText) || TAX_RE.test(label)) {
+    // ---- Summary / footer rows: never line items --------------------------
+    // (Excel saves cached =SUM() values, so a subtotal footer looks like a priced row.)
+    const texts = r.map(cellText).filter((c) => c && parseNumber(c) === null);
+    if (STRONG_TOTAL_RE.test(label) || texts.some((t) => STRONG_TOTAL_RE.test(t))) return;
+    // A bare "Total…" label only counts as a footer without a SKU ("Total Control Spray" is a product).
+    if (SUMMARY_RE.test(label) && !TAX_RE.test(label) && (!sku || /^total\W*$/i.test(label))) return;
+    const isTax = /^tax$/i.test(typeText) || TAX_RE.test(label);
+    if (!sku && !isTax && texts.some((t) => FOOTER_RE.test(t))) return;
+    if (!sku && !isTax && amount !== null && runningCents > 0) {
+      const cents = Math.round(amount * 100);
+      if (cents === runningCents || cents === runningCents + Math.round(tax * 100)) {
+        warnings.push(`Row ${rowNo}: skipped "${label || "(no label)"}" with no SKU; its amount equals the sum of the rows above (a total footer).`);
+        return;
+      }
+    }
+    if (isTax) {
       if (amount !== null) tax += amount;
       taxRate ??= parseRate(label);
       return;
     }
     const looksLikeFee = /fee|freight|shipping|charge/i.test(typeText) || (FEE_RE.test(label) && (!sku || (qty ?? 1) <= 1) && received === null);
     if (looksLikeFee) {
+      if (amount !== null && amount !== 0) runningCents += Math.round(amount * 100);
       if (amount !== null && amount !== 0) fees.push({ id: `f${fees.length + 1}`, label, type: classifyFee(label), amount: round2(amount), ...(sku && sku !== label ? { code: sku } : {}) });
       return;
     }
@@ -244,6 +265,7 @@ export function parseTable(rows: Cell[][], kind: DocumentKind, source: DocumentS
       }
     }
     lineItems.push(item);
+    runningCents += Math.round(q * p * 100);
   });
 
   if (!lineItems.length) throw new Error("No line items were found under the header row.");
