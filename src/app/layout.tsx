@@ -17,6 +17,11 @@ export const metadata: Metadata = {
     siteName: "PO Lens",
     type: "website",
   },
+  twitter: {
+    card: "summary_large_image",
+    title: "PO Lens: B2B Purchase Order & Invoice Guard",
+    description: "Three-way match a PO, receiving and a vendor invoice in seconds, with deterministic variance math and human-in-the-loop approval.",
+  },
 };
 
 export const viewport: Viewport = {

@@ -2,11 +2,19 @@
 
 export type OutCell = string | number | null | undefined;
 
+/**
+ * Spreadsheet formula injection: a cell starting with = + - @ (or tab / CR) can run as a
+ * formula when opened in Excel. Only plain numbers like "-12.5" are left as they are, so
+ * payloads such as "-2+3+cmd|' /C calc'!A0" are neutralized too.
+ */
+export function needsEscape(s: string): boolean {
+  return /^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s);
+}
+
 function csvCell(v: OutCell): string {
   if (v === null || v === undefined) return "";
   const s = String(v);
-  // Neutralize spreadsheet formula injection from untrusted document text.
-  const safe = /^[=+\-@\t\r]/.test(s) && !/^-?\d/.test(s) ? `'${s}` : s;
+  const safe = needsEscape(s) ? `'${s}` : s;
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
@@ -21,7 +29,7 @@ export function toTsv(rows: OutCell[][]): string {
       r
         .map((v) => {
           const s = v === null || v === undefined ? "" : String(v).replace(/[\t\r\n]+/g, " ");
-          return /^[=+\-@]/.test(s) && !/^-?\d/.test(s) ? `'${s}` : s;
+          return needsEscape(s) ? `'${s}` : s;
         })
         .join("\t"),
     )

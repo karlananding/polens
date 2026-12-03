@@ -79,7 +79,7 @@ export function PoLensApp() {
       {/* Portfolio utility bar */}
       <nav aria-label="Portfolio" className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
-          <a href="https://gunukim.com" className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900">
+          <a href="https://gunukim.com" className="-my-1.5 inline-flex items-center gap-1.5 py-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900">
             <ArrowLeft className="size-3.5" aria-hidden />
             gunukim.com
           </a>
@@ -221,7 +221,7 @@ export function PoLensApp() {
           <button
             type="button"
             onClick={() => setTermsOpen(true)}
-            className="shrink-0 self-start text-sm text-slate-600 underline decoration-slate-300 underline-offset-2 hover:text-slate-900"
+            className="-my-1.5 shrink-0 self-start py-1.5 text-sm text-slate-600 underline decoration-slate-300 underline-offset-2 hover:text-slate-900"
           >
             Terms of Service
           </button>

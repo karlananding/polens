@@ -36,11 +36,14 @@ const TERMS: { title: string; body: ReactNode }[] = [
     title: "Data Processing & Privacy",
     body: (
       <>
-        <strong className={strong}>No financial files are stored on any server.</strong> CSV and Excel files are parsed entirely in your browser
-        and never leave your device. If you upload a PDF or text file, it passes through the PO Lens server only to be sent to Google&apos;s Gemini
-        API for extraction and is discarded once the response returns; it is not saved or logged. Your IP address is held briefly in memory for
-        rate limiting. The site uses Vercel Web Analytics for anonymous, cookie-free page-view counts. Reconciliation results live only in your
-        browser tab and disappear when you close or reload it.
+        <strong className={strong}>No financial files are stored on any server, and none are used to train AI models.</strong> CSV and Excel
+        files are processed 100% client-side in your browser: they never leave your device, are never sent to any external AI service, and are
+        never used for model training. PDF and text extraction is optional: the file passes through the PO Lens server only to be sent to
+        Google&apos;s Gemini API, which this deployment uses under a paid-tier configuration where Google does not use prompts or documents to
+        train its models, and it is discarded once the response returns (not saved or logged). If no Gemini API key is configured on the
+        deployment, PDF extraction is disabled and nothing is sent anywhere. Your IP address is held briefly in memory for rate limiting. The site
+        uses Vercel Web Analytics for anonymous, cookie-free page-view counts. Reconciliation results live only in your browser tab and disappear
+        when you close or reload it.
       </>
     ),
   },
@@ -52,7 +55,8 @@ const TERMS: { title: string; body: ReactNode }[] = [
         <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer" className={link}>
           Gemini API Additional Terms of Service
         </a>
-        , which govern how Google handles that content. Use the built-in sample files if you prefer not to send documents to a third party.
+        , which govern how Google handles that content (under paid-tier terms, Google does not use it to improve its products). Use the
+        built-in sample files or CSV/Excel uploads if you prefer not to send documents to a third party.
       </>
     ),
   },
